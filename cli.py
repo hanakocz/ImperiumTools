@@ -62,13 +62,14 @@ def cmd_mod_update(a):
         rules_path = rules_path or os.path.join(mods, "_game_rules", "game_rules.json")
     if not mod_path or not rules_path:
         raise ToolError("Give --mod and --rules, or --game-dir to find both in the game's mods folder.")
+    out = None if a.dry_run else out_path(a.save, a.out, "_updated.json", a.force)
     result = mod_update.run(read(a.save), read(mod_path), read(rules_path),
-                            mod_name=os.path.splitext(os.path.basename(mod_path))[0])
+                            mod_name=os.path.splitext(os.path.basename(mod_path))[0],
+                            slot_name=os.path.splitext(os.path.basename(out))[0] if out else None)
     show(result)
     if a.dry_run:
         print("\ndry run: nothing written")
         return
-    out = out_path(a.save, a.out, ".updated.json", a.force)
     write(out, result["save_text"])
     print(f"\nwrote {out}")
 
@@ -102,7 +103,8 @@ def main(argv=None):
     m.add_argument("--mod", help="mod file: <Imperium>/mods/<mod id>/<mod id>.json")
     m.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json")
     m.add_argument("--game-dir", help="Imperium install folder; finds the save's mod and the game rules there")
-    m.add_argument("-o", "--out", help="output save; default <save>.updated.json next to the source")
+    m.add_argument("-o", "--out", help="output save; default <save>_updated.json next to the source "
+                                       "(the in-game save name follows the file name)")
     m.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
     m.add_argument("--dry-run", action="store_true", help="only print the report")
     m.set_defaults(func=cmd_mod_update)

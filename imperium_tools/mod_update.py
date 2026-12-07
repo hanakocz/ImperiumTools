@@ -65,10 +65,11 @@ def inspect(save_text):
             "warnings": version_warnings(save)}
 
 
-def run(save_text, mod_text, rules_text, mod_name=None):
+def run(save_text, mod_text, rules_text, mod_name=None, slot_name=None):
     """Returns dict(save_text, report=[lines], warnings=[lines]).
 
     mod_name: the mod file's name without .json (its id), used to check it matches the save.
+    slot_name: the in-game save name (output file name without .json); keeps the original slot when None.
     """
     save, trailing = load_save(save_text)
     mod = load_json(mod_text, "mod file")
@@ -147,5 +148,7 @@ def run(save_text, mod_text, rules_text, mod_name=None):
     meta = dict(mod["_meta"])
     meta["schema_version"] = float(meta.get("schema_version", 3))
     snap["technology_meta"] = meta
+    if slot_name:
+        save["save_slot"] = slot_name
 
     return {"save_text": dump_save(save, trailing), "report": log, "warnings": warnings}
