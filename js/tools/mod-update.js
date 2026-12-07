@@ -19,8 +19,9 @@ export async function mount(root) {
     onFile: f => { mod = f; changed(); },
   });
   const rulesDrop = fileDrop({
-    title: "3. Drop the game rules",
-    hint: `<code>${MODS}\\_game_rules\\game_rules.json</code> (written by the game; custom rules work too).`,
+    title: "3. Game rules (optional)",
+    hint: `<code>${MODS}\\_game_rules\\game_rules.json</code> — only needed when the mod added or removed a ` +
+      `hull HP change; the tool tells you if so. Custom rules work too.`,
     onFile: f => { rules = f; changed(); },
   });
   const facts = h("div.facts");
@@ -69,14 +70,14 @@ export async function mount(root) {
       items.push({ level: "warn", text: `The save was started with mod '${info.mod_set_id}', but this mod file is ` +
         `'${mod.name}'. Applying a different mod can break the save.` });
     messages(msgs, items);
-    runBtn.disabled = busy || !save || !info?.mod_set_id || !mod || !rules;
+    runBtn.disabled = busy || !save || !info?.mod_set_id || !mod;
   }
 
   async function run() {
     busy = true; changed();
     try {
       result = await py.call("mod_update", "run", {
-        save_text: save.text, mod_text: mod.text, rules_text: rules.text,
+        save_text: save.text, mod_text: mod.text, rules_text: rules ? rules.text : null,
         mod_name: mod.name.replace(/\.json$/i, ""), slot_name: cleanName(nameIn.value) });
       report.textContent = result.report.join("\n"); report.classList.remove("hidden");
       messages(msgs, result.warnings.map(t => ({ level: "warn", text: t })));
@@ -85,7 +86,7 @@ export async function mount(root) {
       messages(msgs, errorItems(e));
     } finally {
       busy = false;
-      runBtn.disabled = !save || !info?.mod_set_id || !mod || !rules;
+      runBtn.disabled = !save || !info?.mod_set_id || !mod;
     }
   }
 

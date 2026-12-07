@@ -7,7 +7,9 @@ with the mod's current content and fixes up the state that is derived from it.
 Inputs
   save        the save (any point of the game)
   mod         the mod file: <Imperium>/mods/<mod id>/<mod id>.json
-  game rules  <Imperium>/mods/_game_rules/game_rules.json (written by the game; custom rules work too)
+  game rules  optional: <Imperium>/mods/_game_rules/game_rules.json (written by the game; custom
+              rules work too). Only needed when a hull hp override was added or removed between the
+              two mod versions, because then the vanilla hp is needed to rescale ships.
 
 What it changes
   - mod_snapshot: components / structures / technologies / game_constants / technology_meta
@@ -21,13 +23,15 @@ SECTIONS = [("components", "_components"), ("structures", "_structures"),
             ("technologies", "_techs"), ("game_constants", "_game_constants")]
 
 
-def hull_hp(rules_hulls, mod_gc):
-    """Effective hull hp: game rules overlaid with the mod's _game_constants.hulls."""
-    out = {k: v["hp"] for k, v in rules_hulls.items() if isinstance(v, dict) and "hp" in v}
-    for k, v in (mod_gc or {}).get("hulls", {}).items():
-        if "hp" in v:
-            out[k] = v["hp"]
-    return out
+def hp_overrides(mod_gc):
+    """Hull hp the mod sets in _game_constants.hulls: {hull: hp}."""
+    return {k: v["hp"] for k, v in ((mod_gc or {}).get("hulls") or {}).items() if isinstance(v, dict) and "hp" in v}
+
+
+def needs_rules(snap_gc, mod_gc):
+    """Hulls whose hp override exists in only one of the two mod versions (their vanilla hp is needed)."""
+    old, new = hp_overrides(snap_gc), hp_overrides(mod_gc)
+    return sorted(h for h in set(old) | set(new) if (h in old) != (h in new) and old.get(h) != new.get(h))
 
 
 def diff_section(old, new):
@@ -65,7 +69,7 @@ def inspect(save_text):
             "warnings": version_warnings(save)}
 
 
-def run(save_text, mod_text, rules_text, mod_name=None, slot_name=None):
+def run(save_text, mod_text, rules_text=None, mod_name=None, slot_name=None):
     """Returns dict(save_text, report=[lines], warnings=[lines]).
 
     mod_name: the mod file's name without .json (its id), used to check it matches the save.
@@ -73,26 +77,28 @@ def run(save_text, mod_text, rules_text, mod_name=None, slot_name=None):
     """
     save, trailing = load_save(save_text)
     mod = load_json(mod_text, "mod file")
-    rules = load_json(rules_text, "game rules file")
+    rules = load_json(rules_text, "game rules file") if rules_text else None
     warnings = version_warnings(save)
     log = []
 
     snap = save.get("mod_snapshot")
     if not snap or not snap.get("mod_set_id"):
         raise ToolError("This save has no mod snapshot (it was started without a mod), so there is nothing to update.")
-    hulls = ((rules.get("_game_constants") or {}).get("hulls")) if isinstance(rules, dict) else None
-    if not hulls:
-        raise ToolError("The game rules file has no _game_constants.hulls. "
-                        "Use <Imperium>/mods/_game_rules/game_rules.json.")
+    hulls = {}
+    if rules is not None:
+        hulls = ((rules.get("_game_constants") or {}).get("hulls")) if isinstance(rules, dict) else None
+        if not hulls:
+            raise ToolError("The game rules file has no _game_constants.hulls. "
+                            "Use <Imperium>/mods/_game_rules/game_rules.json.")
     if not isinstance(mod, dict) or "_meta" not in mod or not any(mk in mod for _, mk in SECTIONS):
         raise ToolError("The mod file does not look like an Imperium mod (no _meta / _components / _techs ...).")
-    if "game_version" in (mod.get("_meta") or {}) and "game_version" not in ((rules.get("_meta") or {})):
+    if rules is not None and "game_version" in (mod.get("_meta") or {}) and "game_version" not in (rules.get("_meta") or {}):
         warnings.append("The mod file looks like the game rules file and the other way round - check the two inputs.")
     mod_id = snap["mod_set_id"]
     if mod_name and mod_name != mod_id:
         warnings.append(f"The save was started with mod '{mod_id}', but the mod file is '{mod_name}'. "
                         "Applying a different mod can break the save.")
-    if (rules.get("_meta") or {}).get("game_version"):
+    if rules is not None and (rules.get("_meta") or {}).get("game_version"):
         log.append(f"game rules from {rules['_meta']['game_version']}")
 
     log.append(f"save: day {save.get('current_day')}, mod '{mod_id}'")
@@ -117,8 +123,14 @@ def run(save_text, mod_text, rules_text, mod_name=None, slot_name=None):
             log.append(f"  ~ {k}: {', '.join(fs)}")
 
     # hull hp changes -> scale existing ships and template caches
-    old_hp = hull_hp(hulls, snap.get("game_constants"))
-    new_hp = hull_hp(hulls, mod.get("_game_constants"))
+    missing = needs_rules(snap.get("game_constants"), mod.get("_game_constants"))
+    if missing and not hulls:
+        raise ToolError("The hull hp override for " + ", ".join(missing) + " was added or removed in this mod "
+                        "version, so the vanilla hull hp is needed to rescale ships. Add the game rules file: "
+                        "<Imperium>/mods/_game_rules/game_rules.json.")
+    vanilla = {k: v["hp"] for k, v in hulls.items() if isinstance(v, dict) and "hp" in v}
+    old_hp = {**vanilla, **hp_overrides(snap.get("game_constants"))}
+    new_hp = {**vanilla, **hp_overrides(mod.get("_game_constants"))}
     ratio = {h: new_hp[h] / old_hp[h] for h in new_hp if h in old_hp and old_hp[h] and new_hp[h] != old_hp[h]}
     if ratio:
         log.append("")

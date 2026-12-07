@@ -1,7 +1,7 @@
 """ImperiumTools command line.
 
   python cli.py galaxy <save.json> [--shape disc|spiral] [--seed N] [-o out.json] [--preview map.png] ...
-  python cli.py mod-update <save.json> --mod <mod.json> --rules <game_rules.json> [-o out.json]
+  python cli.py mod-update <save.json> --mod <mod.json> [--rules <game_rules.json>] [-o out.json]
   python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
   python cli.py <tool> --help
 
@@ -59,11 +59,12 @@ def cmd_mod_update(a):
         mod_id = mod_update.inspect(read(a.save))["mod_set_id"]
         mods = os.path.join(a.game_dir, "mods")
         mod_path = mod_path or os.path.join(mods, mod_id, f"{mod_id}.json")
-        rules_path = rules_path or os.path.join(mods, "_game_rules", "game_rules.json")
-    if not mod_path or not rules_path:
-        raise ToolError("Give --mod and --rules, or --game-dir to find both in the game's mods folder.")
+        found = os.path.join(mods, "_game_rules", "game_rules.json")
+        rules_path = rules_path or (found if os.path.exists(found) else None)
+    if not mod_path:
+        raise ToolError("Give --mod, or --game-dir to find the save's mod in the game's mods folder.")
     out = None if a.dry_run else out_path(a.save, a.out, "_updated.json", a.force)
-    result = mod_update.run(read(a.save), read(mod_path), read(rules_path),
+    result = mod_update.run(read(a.save), read(mod_path), read(rules_path) if rules_path else None,
                             mod_name=os.path.splitext(os.path.basename(mod_path))[0],
                             slot_name=os.path.splitext(os.path.basename(out))[0] if out else None)
     show(result)
@@ -101,7 +102,8 @@ def main(argv=None):
                        description=mod_update.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     m.add_argument("save", help="source save (never modified)")
     m.add_argument("--mod", help="mod file: <Imperium>/mods/<mod id>/<mod id>.json")
-    m.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json")
+    m.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json; only needed "
+                                   "when a hull hp override was added or removed (the tool says so)")
     m.add_argument("--game-dir", help="Imperium install folder; finds the save's mod and the game rules there")
     m.add_argument("-o", "--out", help="output save; default <save>_updated.json next to the source "
                                        "(the in-game save name follows the file name)")
