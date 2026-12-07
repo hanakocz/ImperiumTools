@@ -65,7 +65,8 @@ mod, e.g. a galaxy mod with a starting-conditions mod and a tech mod.
   their tech (they would be free from the start), and custom icon folders you need to copy.
 
 You need the game rules file (`<Imperium>/mods/_game_rules/game_rules.json`, exported in game)
-and the mod files. Save the result as `<Imperium>/mods/<new id>/<new id>.json`. The tool
+and the mod files: your own mods are in `<Imperium>/mods/<mod id>/<mod id>.json`, subscribed
+Workshop mods in `<Imperium>/mods/workshop/<workshop number>/<mod id>.json`. Save the result as `<Imperium>/mods/<new id>/<new id>.json`. The tool
 combines data; it can't tell whether the mods' balance fits together (for example, one mod
 rescaling weapon damage won't rescale another mod's new weapons).
 

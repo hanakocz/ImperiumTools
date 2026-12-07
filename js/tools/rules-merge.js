@@ -16,7 +16,9 @@ export async function mount(root) {
   });
   const modsDrop = fileDrop({
     title: "2. Add rulesets",
-    hint: `<code>${MODS}\\&lt;mod id&gt;\\&lt;mod id&gt;.json</code>. Drop several at once, or one by one.`,
+    hint: `Your own mods: <code>${MODS}\\&lt;mod id&gt;\\&lt;mod id&gt;.json</code><br>` +
+      `Subscribed Workshop mods: <code>${MODS}\\workshop\\&lt;workshop number&gt;\\&lt;mod id&gt;.json</code><br>` +
+      `Drop several at once, or one by one.`,
     multiple: true,
     onFile: addMod,
   });

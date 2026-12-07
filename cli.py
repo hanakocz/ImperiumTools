@@ -9,7 +9,7 @@
 
 The source save is never modified. Outputs go next to it unless -o is given.
 """
-import argparse, os, shutil, sys
+import argparse, glob, os, shutil, sys
 
 from imperium_tools import galaxy, mod_update, rules_merge
 from imperium_tools.savefmt import ToolError
@@ -81,8 +81,10 @@ def cmd_rules_merge(a):
     mods_dir = os.path.join(a.game_dir, "mods") if a.game_dir else None
     paths = []
     for m in a.mods:
-        if not os.path.exists(m) and mods_dir:      # a bare mod id: look it up in the game's mods folder
-            m = os.path.join(mods_dir, m, f"{m}.json")
+        if not os.path.exists(m) and mods_dir:      # a bare mod id: own mods, then subscribed Workshop mods
+            own = os.path.join(mods_dir, m, f"{m}.json")
+            shop = sorted(glob.glob(os.path.join(mods_dir, "workshop", "*", f"{m}.json")))
+            m = own if os.path.exists(own) else (shop[0] if shop else own)
         if not os.path.exists(m):
             raise ToolError(f"No such mod file: {m}")
         paths.append(m)
@@ -157,7 +159,7 @@ def main(argv=None):
 
     r = sub.add_parser("rules-merge", help="merge several rulesets (mods) into one new mod",
                        description=rules_merge.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    r.add_argument("mods", nargs="+", help="mod files (or mod ids with --game-dir), lowest priority first: "
+    r.add_argument("mods", nargs="+", help="mod files (or mod ids with --game-dir: looked up in mods/ and mods/workshop/*/), lowest priority first: "
                                            "later mods win where they change the same value")
     r.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json")
     r.add_argument("--game-dir", help="Imperium install folder: finds mods by id and the game rules, and writes "
