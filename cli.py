@@ -3,13 +3,15 @@
   python cli.py galaxy <save.json> [--shape disc|spiral] [--seed N] [-o out.json] [--preview map.png] ...
   python cli.py mod-update <save.json> --mod <mod.json> [--rules <game_rules.json>] [-o out.json]
   python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
+  python cli.py rules-merge <mod1> <mod2> ... --game-dir "<Imperium install folder>" [--name "My Mix"]
+  python cli.py rules-merge <mod1.json> <mod2.json> ... --rules <game_rules.json> [-o merged.json]
   python cli.py <tool> --help
 
 The source save is never modified. Outputs go next to it unless -o is given.
 """
-import argparse, os, sys
+import argparse, os, shutil, sys
 
-from imperium_tools import galaxy, mod_update
+from imperium_tools import galaxy, mod_update, rules_merge
 from imperium_tools.savefmt import ToolError
 
 
@@ -75,6 +77,48 @@ def cmd_mod_update(a):
     print(f"\nwrote {out}")
 
 
+def cmd_rules_merge(a):
+    mods_dir = os.path.join(a.game_dir, "mods") if a.game_dir else None
+    paths = []
+    for m in a.mods:
+        if not os.path.exists(m) and mods_dir:      # a bare mod id: look it up in the game's mods folder
+            m = os.path.join(mods_dir, m, f"{m}.json")
+        if not os.path.exists(m):
+            raise ToolError(f"No such mod file: {m}")
+        paths.append(m)
+    rules_path = a.rules or (os.path.join(mods_dir, "_game_rules", "game_rules.json") if mods_dir else None)
+    if not rules_path or not os.path.exists(rules_path):
+        raise ToolError("The merge needs the game rules: give --rules, or --game-dir to use "
+                        "mods/_game_rules/game_rules.json (export it in game first).")
+    result = rules_merge.run(read(rules_path), [{"name": os.path.basename(p), "text": read(p)} for p in paths],
+                             display_name=a.name or "", description=a.description or "")
+    show(result)
+    if a.dry_run:
+        print("\ndry run: nothing written")
+        return
+    mod_id = result["mod_id"]
+    if a.out:
+        out = os.path.abspath(a.out)
+    elif mods_dir:
+        out = os.path.join(mods_dir, mod_id, f"{mod_id}.json")
+    else:
+        out = os.path.abspath(f"{mod_id}.json")
+    if any(os.path.normcase(out) == os.path.normcase(os.path.abspath(p)) for p in paths + [rules_path]):
+        raise ToolError("Refusing to overwrite one of the input files; pick another --name or -o.")
+    if os.path.exists(out) and not a.force:
+        raise ToolError(f"{out} exists; pass --force to overwrite it.")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    write(out, result["mod_text"])
+    print(f"\nwrote {out}")
+    for folder in result["icon_folders"]:            # custom icons are found relative to the mod's folder
+        dst = os.path.join(os.path.dirname(out), folder)
+        src = next((os.path.join(os.path.dirname(os.path.abspath(p)), folder) for p in paths
+                    if os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(p)), folder))), None)
+        if src and os.path.normcase(src) != os.path.normcase(dst):
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+            print(f"copied icons {src} -> {dst}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ImperiumTools: save file tools for Imperium (unofficial).")
     sub = ap.add_subparsers(dest="tool", required=True)
@@ -110,6 +154,21 @@ def main(argv=None):
     m.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
     m.add_argument("--dry-run", action="store_true", help="only print the report")
     m.set_defaults(func=cmd_mod_update)
+
+    r = sub.add_parser("rules-merge", help="merge several rulesets (mods) into one new mod",
+                       description=rules_merge.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    r.add_argument("mods", nargs="+", help="mod files (or mod ids with --game-dir), lowest priority first: "
+                                           "later mods win where they change the same value")
+    r.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json")
+    r.add_argument("--game-dir", help="Imperium install folder: finds mods by id and the game rules, and writes "
+                                      "the result to mods/<new id>/ with any custom icon folders")
+    r.add_argument("--name", help="display name of the new mod (its id/folder name is made from it); "
+                                  "default: the mod names joined with +")
+    r.add_argument("--description", help="description of the new mod")
+    r.add_argument("-o", "--out", help="output file; default mods/<id>/<id>.json with --game-dir, else ./<id>.json")
+    r.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
+    r.add_argument("--dry-run", action="store_true", help="only print the report")
+    r.set_defaults(func=cmd_rules_merge)
 
     a = ap.parse_args(argv)
     try:

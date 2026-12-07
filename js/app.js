@@ -9,6 +9,8 @@ const TOOLS = [
     blurb: "Lay out a save's galaxy as a flat disc or spiral, with new starlanes, evenly spread players and fairly placed wardens." },
   { id: "mod-update", title: "Mod updater",
     blurb: "Bring a game in progress up to date with the current version of the mod it was started with." },
+  { id: "rules-merge", title: "Ruleset merger",
+    blurb: "Combine several rulesets (mods) into one new mod, so you can start a game with all of them." },
 ];
 
 const nav = document.getElementById("tabs");

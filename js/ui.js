@@ -18,22 +18,25 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
-/** A drop zone + file picker. onFile({name, text}) is called with the file's text. */
-export function fileDrop({ title, hint, accept = ".json,application/json", onFile }) {
-  const input = h("input", { type: "file", accept, hidden: true });
+/** A drop zone + file picker. onFile({name, text}) is called with the file's text
+ *  (once per file when multiple is set; the zone then does not keep showing a file name). */
+export function fileDrop({ title, hint, accept = ".json,application/json", multiple = false, onFile }) {
+  const input = h("input", { type: "file", accept, hidden: true, multiple });
   const name = h("span.drop-file", "");
   const box = h("label.drop", { tabindex: 0 },
     input, h("span.drop-title", title), name, h("span.drop-hint", { html: hint || "" }));
-  const take = async (file) => {
-    if (!file) return;
-    name.textContent = file.name; box.classList.add("has-file");
-    onFile({ name: file.name, text: await file.text() });
+  const take = async (files) => {
+    files = [...files];
+    if (!files.length) return;
+    if (!multiple) { files = files.slice(0, 1); name.textContent = files[0].name; box.classList.add("has-file"); }
+    for (const file of files) await onFile({ name: file.name, text: await file.text() });
+    if (multiple) input.value = "";
   };
-  input.addEventListener("change", () => take(input.files[0]));
+  input.addEventListener("change", () => take(input.files));
   box.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
   box.addEventListener("dragover", e => { e.preventDefault(); box.classList.add("over"); });
   box.addEventListener("dragleave", () => box.classList.remove("over"));
-  box.addEventListener("drop", e => { e.preventDefault(); box.classList.remove("over"); take(e.dataTransfer.files[0]); });
+  box.addEventListener("drop", e => { e.preventDefault(); box.classList.remove("over"); take(e.dataTransfer.files); });
   box.reset = () => { name.textContent = ""; box.classList.remove("has-file"); input.value = ""; };
   return box;
 }

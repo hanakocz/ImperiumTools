@@ -2,7 +2,7 @@
 // Messages in:  {id, module, func, kwargs}      out: {id, ok, result | error, kind, trace}
 // Status out:   {status: "loading" | "ready" | "failed", detail}
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
-const FILES = ["__init__.py", "savefmt.py", "galaxy.py", "mod_update.py", "web.py"];
+const FILES = ["__init__.py", "savefmt.py", "galaxy.py", "mod_update.py", "rules_merge.py", "web.py"];
 const VERSION = new URL(self.location.href).searchParams.get("v") || "";
 
 let callPy = null;

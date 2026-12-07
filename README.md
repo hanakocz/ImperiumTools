@@ -49,6 +49,26 @@ You need the save and the mod file, `<Imperium>/mods/<mod id>/<mod id>.json`. Th
 file (`<Imperium>/mods/_game_rules/game_rules.json`) is only needed when a mod version adds or
 removes a hull HP change. The tool tells you when it needs it.
 
+### Ruleset merger
+
+The game starts a new game with a single ruleset (mod). This tool combines several into one new
+mod, e.g. a galaxy mod with a starting-conditions mod and a tech mod.
+
+- Mods are applied in list order. When two mods change the same value, the later one wins, and
+  the report lists every such clash. Reorder the list to change who wins.
+- Mod files store the whole tech tree and whole game-constant blocks, even the parts they don't
+  change. So each mod is compared with the game rules first, and only what it really changes is
+  applied. A mod that never touched the tech tree can't undo another mod's tech changes.
+- Tech unlock and prerequisite lists merge item by item: two mods adding items to the same tech
+  both keep theirs.
+- It warns about techs that need a removed tech, items unlocked by several techs, items that lost
+  their tech (they would be free from the start), and custom icon folders you need to copy.
+
+You need the game rules file (`<Imperium>/mods/_game_rules/game_rules.json`, exported in game)
+and the mod files. Save the result as `<Imperium>/mods/<new id>/<new id>.json`. The tool
+combines data; it can't tell whether the mods' balance fits together (for example, one mod
+rescaling weapon damage won't rescale another mod's new weapons).
+
 ## Where the saves are
 
 ```
@@ -68,11 +88,14 @@ installed.
 python cli.py galaxy <save.json> [--shape disc|spiral] [--seed N] [--arm-systems 3] [--preview map.png]
 python cli.py mod-update <save.json> --mod <mod.json> [--rules <game_rules.json>]
 python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
+python cli.py rules-merge advancedstart bigger_galaxies --game-dir "<Imperium install folder>" [--name "My Mix"]
+python cli.py rules-merge <mod1.json> <mod2.json> ... --rules <game_rules.json> [-o merged.json]
 python cli.py galaxy --help
 ```
 
 Outputs are written next to the source save (`<save>_<shape>.json`, `<save>_updated.json`)
-unless `-o` is given. The source save is never modified.
+unless `-o` is given. The source save is never modified. With `--game-dir`, `rules-merge` finds
+mods by id, writes the new mod straight into `mods/<new id>/` and copies custom icon folders.
 
 ## Development
 
@@ -81,6 +104,7 @@ imperium_tools/      Python package: the tools themselves (used by the CLI and t
   savefmt.py         save reading/writing (Godot's JSON format, byte for byte), shared checks
   galaxy.py          galaxy reshaper: OPTIONS table, inspect(), run()
   mod_update.py      mod updater: inspect(), run()
+  rules_merge.py     ruleset merger: inspect(), run()
   web.py             JSON bridge the web page calls
 cli.py               command line front end
 index.html, css/     the web page

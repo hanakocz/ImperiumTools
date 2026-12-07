@@ -6,6 +6,7 @@ from .savefmt import ToolError
 ALLOWED = {
     "galaxy": {"inspect", "run", "option_table"},
     "mod_update": {"inspect", "run"},
+    "rules_merge": {"inspect", "run"},
 }
 
 
