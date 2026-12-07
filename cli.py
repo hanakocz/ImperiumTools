@@ -83,9 +83,11 @@ def main(argv=None):
     g.add_argument("-o", "--out", help="output save; default <save>_<shape>.json next to the source")
     g.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
     g.add_argument("--preview", help="also write a top-down PNG of the new map here")
-    for name, (default, help_text) in galaxy.OPTIONS.items():
+    for name, (default, help_text, lo, hi, _step) in galaxy.OPTIONS.items():
         flag = "--" + name.replace("_", "-")
         help_text = help_text.replace("%", "%%")      # argparse formats help strings with %
+        if lo is not None:
+            help_text += f"; {lo:g} to {hi:g}"
         if isinstance(default, bool):
             g.add_argument(flag, dest=name, action="store_true", help=help_text)
         elif name == "shape":

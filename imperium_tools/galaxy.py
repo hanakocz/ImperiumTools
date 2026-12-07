@@ -42,30 +42,31 @@ REF_RADIUS = {"spiral": 1650.0, "disc": 1500.0}
 PACKING = 2.0                    # random packing at min spacing d needs ~2 d^2 per system
 ARM_SPREAD = 1.7                 # arm scatter is cut off at +-1.7 sigma (crisp edges)
 
-# name: (default, help). The CLI and the web page are both built from this table.
+# name: (default, help, min, max, step). The CLI and the web page are both built from this table;
+# values outside min..max are refused (the web form also uses min/max/step for its inputs).
 OPTIONS = {
-    "shape":          ("spiral", "disc = even spread over a disc; spiral = bulge plus spiral arms"),
-    "seed":           (1, "different seed = different layout"),
-    "arms":           (0, "spiral arms; 0 = one per home system (4 if that is <2 or >8)"),
-    "arm_systems":    (0.0, "spiral: about how many systems wide an arm is (1.5 = thin paths, 3-4 = thick arms); 0 = automatic"),
-    "twist":          (0.95, "spiral: how far arms wind, in half-turns from core to rim"),
-    "arm_width":      (0.0, "spiral: sideways scatter (sigma) around an arm; 0 = automatic (overridden by arm_systems)"),
-    "core":           (0.13, "spiral: share of systems in the central bulge"),
-    "radius":         (0.0, "galaxy radius; 0 = scale with the number of systems"),
-    "spacing":        (190.0, "minimum distance between systems"),
-    "thickness":      (70.0, "vertical scatter (sigma) at the centre; the rim gets ~30%"),
-    "home_radius":    (0.62, "home systems sit at this fraction of the radius"),
-    "lanes":          (4.0, "target average lanes per system"),
-    "max_lane":       (520.0, "longest normal blue lane"),
-    "home_lanes":     (4, "minimum lanes at a home system"),
-    "max_lanes":      (10, "maximum lanes at any system"),
-    "red":            (-1, "number of red lanes; -1 = same as the source save"),
-    "red_min_detour": (1.3, "a red lane needs a blue route >= this x its length; bigger detours are picked more often"),
-    "red_reach":      (1.0, "longest red lane as a fraction of the galaxy diameter"),
-    "red_days_mult":  (1.0, "multiplier on red lane days (1 = same speed per distance as blue)"),
-    "mean_days":      (0.0, "average blue travel days; 0 = same as the source save"),
-    "min_days":       (3, "shortest travel time of any lane, in days"),
-    "midgame":        (False, "allow a save that is not at turn 0 (colonized systems get scattered)"),
+    "shape":          ("spiral", "disc = even spread over a disc; spiral = bulge plus spiral arms", None, None, None),
+    "seed":           (1, "different seed = different layout", 0, 2**31 - 1, 1),
+    "arms":           (0, "spiral arms; 0 = one per home system (4 if that is <2 or >8)", 0, 12, 1),
+    "arm_systems":    (0.0, "spiral: about how many systems wide an arm is (1.5 = thin paths, 3-4 = thick arms); 0 = automatic", 0.0, 10.0, 0.5),
+    "twist":          (0.95, "spiral: how far arms wind, in half-turns from core to rim", 0.2, 3.0, 0.05),
+    "arm_width":      (0.0, "spiral: sideways scatter (sigma) around an arm; 0 = automatic (overridden by arm_systems)", 0.0, 1000.0, 5.0),
+    "core":           (0.13, "spiral: share of systems in the central bulge", 0.0, 0.6, 0.01),
+    "radius":         (0.0, "galaxy radius; 0 = scale with the number of systems", 0.0, 20000.0, 50.0),
+    "spacing":        (190.0, "minimum distance between systems", 60.0, 600.0, 10.0),
+    "thickness":      (70.0, "vertical scatter (sigma) at the centre; the rim gets ~30%", 0.0, 500.0, 5.0),
+    "home_radius":    (0.62, "home systems sit at this fraction of the radius", 0.1, 0.95, 0.01),
+    "lanes":          (4.0, "target average lanes per system", 2.0, 8.0, 0.1),
+    "max_lane":       (520.0, "longest normal blue lane", 150.0, 3000.0, 10.0),
+    "home_lanes":     (4, "minimum lanes at a home system", 1, 10, 1),
+    "max_lanes":      (10, "maximum lanes at any system", 3, 20, 1),
+    "red":            (-1, "number of red lanes; -1 = same as the source save", -1, 100, 1),
+    "red_min_detour": (1.3, "a red lane needs a blue route >= this x its length; bigger detours are picked more often", 1.0, 20.0, 0.1),
+    "red_reach":      (1.0, "longest red lane as a fraction of the galaxy diameter", 0.1, 1.0, 0.05),
+    "red_days_mult":  (1.0, "multiplier on red lane days (1 = same speed per distance as blue)", 0.1, 10.0, 0.1),
+    "mean_days":      (0.0, "average blue travel days; 0 = same as the source save", 0.0, 100.0, 0.5),
+    "min_days":       (3, "shortest travel time of any lane, in days", 1, 50, 1),
+    "midgame":        (False, "allow a save that is not at turn 0 (colonized systems get scattered)", None, None, None),
 }
 
 TIER_RANK = {"weak": 0, "minor": 0, "normal": 1, "medium": 1, "moderate": 1,
@@ -139,10 +140,21 @@ def make_options(**overrides):
             v = type(default)(v) if not isinstance(default, bool) else bool(v)
         except (TypeError, ValueError):
             raise ToolError(f"Option {k}: {v!r} is not a valid {type(default).__name__}")
+        lo, hi = OPTIONS[k][2], OPTIONS[k][3]
+        if lo is not None and not (lo <= v <= hi):
+            raise ToolError(f"Option {k}: {v} is outside the allowed range {lo:g} to {hi:g}.")
         setattr(A, k, v)
+    if A.home_lanes > A.max_lanes:
+        raise ToolError(f"home_lanes ({A.home_lanes}) cannot be more than max_lanes ({A.max_lanes}).")
     if A.shape not in ("disc", "spiral"):
         raise ToolError("shape must be 'disc' or 'spiral'")
     return A
+
+
+def option_table():
+    """The options as a list, for building forms: [{name, default, type, help, min, max, step}]."""
+    return [{"name": k, "default": v[0], "type": type(v[0]).__name__, "help": v[1],
+             "min": v[2], "max": v[3], "step": v[4]} for k, v in OPTIONS.items()]
 
 
 def inspect(save_text):
@@ -510,7 +522,9 @@ def run(save_text, slot_name, **options):
 
     # ---- write into the save -------------------------------------------------
     for k in ids:
-        x, y, z = pos[k]
+        # 3 decimals: the game keeps 32-bit floats anyway, and rounding hides last-bit differences
+        # between math libraries (browser vs desktop), so a seed gives the same file everywhere
+        x, y, z = (round(c, 3) for c in pos[k])
         S[k]["position"] = [x, y, z]
         S[k]["layout_3d"] = [x, y, z]
         S[k]["layout_flat"] = [x, 0.0, z]
@@ -570,7 +584,8 @@ def run(save_text, slot_name, **options):
     view = {
         "radius": R,
         "systems": [{"id": k, "name": S[k].get("name", ""), "x": pos[k][0], "y": pos[k][1], "z": pos[k][2],
-                     "home": S[k].get("home_species") or "", "warden": S[k].get("guardian_tier") or ""}
+                     "home": S[k].get("home_species") or "", "warden": S[k].get("guardian_tier") or "",
+                     "star": S[k].get("star_type") or ""}
                     for k in ids],
         "lanes": [{"a": l["system_a"], "b": l["system_b"], "type": l["type"], "days": l["base_travel_days"]}
                   for l in lanes.values()],
