@@ -1,0 +1,115 @@
+# ImperiumTools
+
+Unofficial save file tools for the game **Imperium**.
+
+**Use them in your browser: https://hanakocz.github.io/ImperiumTools/**
+
+Everything runs on your own computer, inside the browser tab. Your save files are never
+uploaded anywhere. The first visit downloads a Python runtime (about 10 MB). After that it
+is cached.
+
+> Not affiliated with the developers of Imperium. Always keep a backup of your saves.
+
+## Tools
+
+### Galaxy reshaper
+
+Lays out a save's galaxy as a flat **disc** or **spiral** and rebuilds every starlane.
+
+- Lanes link nearby systems. Blue lanes never cross each other, every system can be reached
+  over blue lanes, and there are no dead ends.
+- Travel days follow lane length. The average stays the same as in the original save.
+- Red lanes (they need a Voidfarer Drive) become shortcuts. They bridge neighbouring spiral
+  arms, bypass bottlenecks, or cross the galaxy.
+- Starting positions are spread evenly.
+- Warden systems keep a fair distance from players. Weak wardens sit about 2-3 lanes from a
+  home system, strong ones further out. Wardens are shared out between players.
+- A 3D map preview lets you look at the result and re-roll it before downloading.
+  Starting positions, wardens and real system names are hidden until you switch them on.
+
+It is made for **fresh saves (turn 0)**. Planets, colonies, fleets and everything else stay
+with their systems. In a game in progress your colonies would get scattered across the
+galaxy, so the tool asks before it runs on such a save.
+
+The same save, options and seed always give the same galaxy, both in the browser and on the
+command line.
+
+### Mod updater
+
+The game copies the active mod into a save when a game starts and keeps using that copy.
+Later changes to the mod never reach games in progress. This tool replaces that copy with
+the mod's current version:
+
+- It reports what was added, removed or changed. It warns about removed items that the save
+  still uses.
+- When hull HP changed, it rescales ship HP (and the cached design stats). Species bonuses and
+  current damage are kept.
+
+You need the save and the mod file, `<Imperium>/mods/<mod id>/<mod id>.json`. The game rules
+file (`<Imperium>/mods/_game_rules/game_rules.json`) is only needed when a mod version adds or
+removes a hull HP change. The tool tells you when it needs it.
+
+## Where the saves are
+
+```
+%APPDATA%\Godot\app_userdata\Imperium\saves
+```
+
+Put a tool's output file into that folder and load it in game. It shows up under its file
+name. The tools also set the save's internal name to match, so saving in game never
+overwrites your original.
+
+## Command line
+
+The same tools work from the command line with Python 3.10 or newer. No packages need to be
+installed.
+
+```
+python cli.py galaxy <save.json> [--shape disc|spiral] [--seed N] [--arm-systems 3] [--preview map.png]
+python cli.py mod-update <save.json> --mod <mod.json> [--rules <game_rules.json>]
+python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
+python cli.py galaxy --help
+```
+
+Outputs are written next to the source save (`<save>_<shape>.json`, `<save>_updated.json`)
+unless `-o` is given. The source save is never modified.
+
+## Development
+
+```
+imperium_tools/      Python package: the tools themselves (used by the CLI and the web page)
+  savefmt.py         save reading/writing (Godot's JSON format, byte for byte), shared checks
+  galaxy.py          galaxy reshaper: OPTIONS table, inspect(), run()
+  mod_update.py      mod updater: inspect(), run()
+  web.py             JSON bridge the web page calls
+cli.py               command line front end
+index.html, css/     the web page
+js/app.js            tabs (one per tool, addressed by #hash)
+js/py-worker.js      runs the Python package in Pyodide in a web worker
+js/tools/*.js        one module per tool tab
+js/viewer.js         3D galaxy map
+```
+
+Each tool is a pure function: save text and options go in, and save text and a report come
+out. The web page loads the `.py` files from this repository into
+[Pyodide](https://pyodide.org) (pinned to 0.26.4), so the browser runs exactly the same code
+as the command line.
+
+Run the site locally. It has to be served over HTTP; opening `index.html` as a file does not
+work:
+
+```
+python -m http.server 8000
+```
+
+Then open http://localhost:8000.
+
+**Adding a tool:** add a module to `imperium_tools/`, list its functions in `web.py`, write
+`js/tools/<id>.js` exporting `mount(root)`, and add an entry to `TOOLS` in `js/app.js`.
+
+**Releasing:** bump the version in `js/version.js` and in the two `?v=` links in `index.html`.
+This makes browsers fetch the new files instead of cached ones.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
