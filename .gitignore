@@ -1,0 +1,7 @@
+# local scratch space: mockups, test saves (never published)
+stuff/
+
+__pycache__/
+*.pyc
+.vscode/
+*.code-workspace

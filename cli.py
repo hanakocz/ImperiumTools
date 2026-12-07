@@ -1,0 +1,116 @@
+"""ImperiumTools command line.
+
+  python cli.py galaxy <save.json> [--shape disc|spiral] [--seed N] [-o out.json] [--preview map.png] ...
+  python cli.py mod-update <save.json> --mod <mod.json> --rules <game_rules.json> [-o out.json]
+  python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
+  python cli.py <tool> --help
+
+The source save is never modified. Outputs go next to it unless -o is given.
+"""
+import argparse, os, sys
+
+from imperium_tools import galaxy, mod_update
+from imperium_tools.savefmt import ToolError
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def out_path(src, out, suffix, force):
+    out = os.path.abspath(out) if out else os.path.splitext(os.path.abspath(src))[0] + suffix
+    if os.path.normcase(out) == os.path.normcase(os.path.abspath(src)):
+        raise ToolError("Refusing to overwrite the source save; pick another -o.")
+    if os.path.exists(out) and not force:
+        raise ToolError(f"{out} exists; pass --force to overwrite it.")
+    return out
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def show(result):
+    for line in result["report"]:
+        print(line)
+    for w in result["warnings"]:
+        print("WARNING:", w)
+
+
+def cmd_galaxy(a):
+    opts = {k: getattr(a, k) for k in galaxy.OPTIONS}
+    out = out_path(a.save, a.out, f"_{a.shape}.json", a.force)
+    slot = os.path.splitext(os.path.basename(out))[0]
+    result = galaxy.run(read(a.save), slot, **opts)
+    write(out, result["save_text"])
+    print(f"{os.path.basename(a.save)} -> {out}")
+    show(result)
+    if a.preview:
+        with open(a.preview, "wb") as f:
+            f.write(galaxy.preview_png(result["map"]))
+        print("preview", a.preview)
+
+
+def cmd_mod_update(a):
+    mod_path, rules_path = a.mod, a.rules
+    if a.game_dir:
+        mod_id = mod_update.inspect(read(a.save))["mod_set_id"]
+        mods = os.path.join(a.game_dir, "mods")
+        mod_path = mod_path or os.path.join(mods, mod_id, f"{mod_id}.json")
+        rules_path = rules_path or os.path.join(mods, "_game_rules", "game_rules.json")
+    if not mod_path or not rules_path:
+        raise ToolError("Give --mod and --rules, or --game-dir to find both in the game's mods folder.")
+    result = mod_update.run(read(a.save), read(mod_path), read(rules_path),
+                            mod_name=os.path.splitext(os.path.basename(mod_path))[0])
+    show(result)
+    if a.dry_run:
+        print("\ndry run: nothing written")
+        return
+    out = out_path(a.save, a.out, ".updated.json", a.force)
+    write(out, result["save_text"])
+    print(f"\nwrote {out}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="ImperiumTools: save file tools for Imperium (unofficial).")
+    sub = ap.add_subparsers(dest="tool", required=True)
+
+    g = sub.add_parser("galaxy", help="reshape the galaxy (disc / spiral) and rebuild all starlanes",
+                       description=galaxy.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g.add_argument("save", help="source save (never modified)")
+    g.add_argument("-o", "--out", help="output save; default <save>_<shape>.json next to the source")
+    g.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
+    g.add_argument("--preview", help="also write a top-down PNG of the new map here")
+    for name, (default, help_text) in galaxy.OPTIONS.items():
+        flag = "--" + name.replace("_", "-")
+        help_text = help_text.replace("%", "%%")      # argparse formats help strings with %
+        if isinstance(default, bool):
+            g.add_argument(flag, dest=name, action="store_true", help=help_text)
+        elif name == "shape":
+            g.add_argument(flag, dest=name, choices=["disc", "spiral"], default=default, help=f"{help_text} (default {default})")
+        else:
+            g.add_argument(flag, dest=name, type=type(default), default=default, help=f"{help_text} (default {default})")
+    g.set_defaults(func=cmd_galaxy)
+
+    m = sub.add_parser("mod-update", help="update a save's mod snapshot to the current mod version",
+                       description=mod_update.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    m.add_argument("save", help="source save (never modified)")
+    m.add_argument("--mod", help="mod file: <Imperium>/mods/<mod id>/<mod id>.json")
+    m.add_argument("--rules", help="game rules: <Imperium>/mods/_game_rules/game_rules.json")
+    m.add_argument("--game-dir", help="Imperium install folder; finds the save's mod and the game rules there")
+    m.add_argument("-o", "--out", help="output save; default <save>.updated.json next to the source")
+    m.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
+    m.add_argument("--dry-run", action="store_true", help="only print the report")
+    m.set_defaults(func=cmd_mod_update)
+
+    a = ap.parse_args(argv)
+    try:
+        a.func(a)
+    except ToolError as e:
+        sys.exit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()
