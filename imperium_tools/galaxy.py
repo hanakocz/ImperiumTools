@@ -50,7 +50,8 @@ OPTIONS = {
     "arms":           (0, "spiral arms; 0 = one per home system (4 if that is <2 or >8)", 0, 12, 1),
     "arm_systems":    (0.0, "spiral: about how many systems wide an arm is (1.5 = thin paths, 3-4 = thick arms); 0 = automatic", 0.0, 10.0, 0.5),
     "twist":          (0.95, "spiral: how far arms wind, in half-turns from core to rim", 0.2, 3.0, 0.05),
-    "arm_width":      (0.0, "spiral: sideways scatter (sigma) around an arm; 0 = automatic (overridden by arm_systems)", 0.0, 1000.0, 5.0),
+    "arm_scatter":    (0.0, "spiral, expert: raw sideways scatter (sigma, in map units) of systems around an arm's centre line; "
+                            "0 = automatic. Ignored when arm_systems is set", 0.0, 1000.0, 5.0),
     "core":           (0.13, "spiral: share of systems in the central bulge", 0.0, 0.6, 0.01),
     "radius":         (0.0, "galaxy radius; 0 = scale with the number of systems", 0.0, 20000.0, 50.0),
     "spacing":        (190.0, "minimum distance between systems", 60.0, 600.0, 10.0),
@@ -195,6 +196,7 @@ def run(save_text, slot_name, **options):
         warnings.append(msg)
 
     log = []
+    A.arm_width = A.arm_scatter               # internal name for the arm scatter (sigma)
     custom_width = bool(A.arm_systems or A.arm_width)
     if A.arm_systems: A.arm_width = A.arm_systems * 1.25 * A.spacing / arm_band(1.0)
     A.arm_width = A.arm_width or 55.0

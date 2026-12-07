@@ -7,11 +7,11 @@ import { GalaxyViewer } from "../viewer.js";
 const MAIN = {
   shape: { label: "Shape", choices: [["spiral", "Spiral"], ["disc", "Disc"]] },
   arms: { label: "Spiral arms", note: "0 = one per player" },
-  arm_systems: { label: "Arm width", note: "systems across, 0 = automatic" },
+  arm_systems: { label: "Arm thickness", note: "systems across, 0 = automatic" },
   red: { label: "Red lanes", note: "Voidfarer shortcuts" },
   seed: { label: "Seed" },
 };
-const SPIRAL_ONLY = new Set(["arms", "arm_systems", "twist", "arm_width", "core"]);
+const SPIRAL_ONLY = new Set(["arms", "arm_systems", "twist", "arm_scatter", "core"]);
 const HIDDEN = new Set(["midgame"]);
 
 export async function mount(root) {
