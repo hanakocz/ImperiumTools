@@ -1,6 +1,6 @@
 # ImperiumTools
 
-Unofficial save file tools for the game **Imperium**.
+Unofficial save file tools for the game **[Imperium](https://store.steampowered.com/app/4806180/Imperium/)** (on Steam).
 
 **Use them in your browser: https://hanakocz.github.io/ImperiumTools/**
 
