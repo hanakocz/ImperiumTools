@@ -1,15 +1,22 @@
-"""Mod updater: bring a save's mod snapshot up to the current version of its mod.
+"""Mod updater: bring a save's mod snapshot up to the current version of its mod(s).
 
-The game copies the active mod into the save (`mod_snapshot`) when a game starts and keeps
+The game copies the active rules into the save (`mod_snapshot`) when a game starts and keeps
 using that copy, so later mod changes never reach running games. This replaces the snapshot
-with the mod's current content and fixes up the state that is derived from it.
+with the mods' current content and fixes up the state that is derived from it.
 
 Inputs
   save        the save (any point of the game)
-  mod         the mod file: <Imperium>/mods/<mod id>/<mod id>.json
+  mod(s)      the mod file: <Imperium>/mods/<mod id>/<mod id>.json. A save started from a rule set
+              (game v1.1.7+) needs every mod of the set, in the set's order (the tool lists them).
   game rules  optional: <Imperium>/mods/_game_rules/game_rules.json (written by the game; custom
-              rules work too). Only needed when a hull hp override was added or removed between the
-              two mod versions, because then the vanilla hp is needed to rescale ships.
+              rules work too). Needed when a hull hp override was added or removed (to rescale ships)
+              and when two mods of a set carry a tech tree. For mods without a tech tree it brings
+              the standard tree up to date; without it the save keeps the tree it has.
+
+Mods are combined the way the game does it (RuleSets.build): lower mods win; a mod without
+_techs uses the standard tree; the first mod with _techs brings its whole tree, later ones only
+what differs from the standard tree; _components / _structures merge field by field and
+_game_constants key by key; {"_remove": true} deletes an entry.
 
 What it changes
   - mod_snapshot: components / structures / technologies / game_constants / technology_meta
@@ -17,10 +24,16 @@ What it changes
   - ship_templates: cached stats.hull_hp / max_hp scaled the same way
 It reports items the new mod no longer has that the save still uses: those may break the game.
 """
+import copy
+
 from .savefmt import ToolError, load_save, load_json, dump_save, version_warnings
 
 SECTIONS = [("components", "_components"), ("structures", "_structures"),
             ("technologies", "_techs"), ("game_constants", "_game_constants")]
+SET_PREFIX = "set:"
+REMOVE_KEY = "_remove"
+UNLOCKS = [("unlocks_components", "_components", "components"),
+           ("unlocks_structures", "_structures", "structures")]
 
 
 def hp_overrides(mod_gc):
@@ -59,24 +72,156 @@ def ids_in_use(save):
     return used
 
 
+# --- combining mods the way the game does (src/core/rule_sets.gd) ------------------------------
+
+def carries_tree(mod):
+    """True when the mod brings its own tech tree. A mod without _techs uses the standard tree."""
+    return isinstance(mod.get("_techs"), dict)
+
+
+def standard_tree(rules, snap):
+    """The game's own tree from the rules export, with the hidden items put back.
+
+    The export leaves hidden items (cut content, dormant sites...) out of the techs' unlock lists,
+    and out of _components / _structures. The game's real tree still has them, so they are taken
+    from the save's tree: an unlock the save has that the export doesn't list anywhere, and that
+    isn't a mod item in the save, goes back onto its tech.
+    """
+    tree = copy.deepcopy(rules["_techs"])
+    old = snap.get("technologies") or {}
+    for field, rkey, skey in UNLOCKS:
+        known = set(rules.get(rkey) or {}) | set(snap.get(skey) or {})
+        for tid, t in tree.items():
+            have = t.setdefault(field, [])
+            for x in (old.get(tid) or {}).get(field) or []:
+                if x not in known and x not in have:
+                    have.append(x)
+    return tree
+
+
+def apply_tree_changes(techs, tree, shipped):
+    """A later tree mod: apply only what differs from the standard tree; techs it lacks are removed."""
+    for tid in shipped:
+        if tid not in tree:
+            techs.pop(tid, None)
+    for tid, e in tree.items():
+        if not isinstance(e, dict):
+            continue
+        if e.get(REMOVE_KEY):
+            techs.pop(tid, None)
+            continue
+        s = shipped.get(tid)
+        if isinstance(s, dict) and e == s:
+            continue
+        if not isinstance(s, dict) or not isinstance(techs.get(tid), dict):
+            techs[tid] = copy.deepcopy(e)
+            continue
+        cur = techs[tid]
+        for k, v in e.items():
+            if k not in s or v != s[k]:
+                cur[k] = copy.deepcopy(v)
+        for k in s:
+            if k not in e:
+                cur.pop(k, None)
+
+
+def merge_overrides(acc, block):
+    for iid, e in (block or {}).items():
+        if not isinstance(e, dict):
+            continue
+        if e.get(REMOVE_KEY):
+            acc[iid] = {REMOVE_KEY: True}
+        elif iid in acc and not acc[iid].get(REMOVE_KEY):
+            for k, v in e.items():
+                acc[iid][k] = copy.deepcopy(v)
+        else:
+            acc[iid] = copy.deepcopy(e)
+
+
+def deep_merge(base, over):
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def combine(mods, rules, snap, log):
+    """mods: [(name, dict)] in set order -> one mod dict (_techs/_components/_structures/_game_constants)."""
+    shipped = standard_tree(rules, snap) if rules is not None else None
+    trees = [(n, m["_techs"]) for n, m in mods if carries_tree(m)]
+    if not trees:
+        if shipped is not None:
+            techs = shipped
+            log.append("tech tree: the standard tree from the game rules (no mod brings its own)")
+        else:
+            techs = copy.deepcopy(snap.get("technologies") or {})
+            log.append("tech tree: kept the save's tree (no mod brings its own; add the game rules "
+                       "to bring the standard tree up to date)")
+    elif len(trees) == 1:
+        techs = copy.deepcopy(trees[0][1])
+        log.append(f"tech tree: from {trees[0][0]}")
+    else:
+        if shipped is None:
+            raise ToolError(f"{len(trees)} mods of this rule set bring a tech tree ("
+                            + ", ".join(n for n, _ in trees) + "). Combining them needs the game rules: "
+                            "<Imperium>/mods/_game_rules/game_rules.json.")
+        techs = copy.deepcopy(trees[0][1])
+        for _, t in trees[1:]:
+            apply_tree_changes(techs, t, shipped)
+        log.append("tech tree: from " + trees[0][0] + ", then the changes of " + ", ".join(n for n, _ in trees[1:]))
+    comps, structs, consts = {}, {}, {}
+    for _, m in mods:
+        merge_overrides(comps, m.get("_components"))
+        merge_overrides(structs, m.get("_structures"))
+        consts = deep_merge(consts, m.get("_game_constants"))
+    return {"_techs": techs, "_components": comps, "_structures": structs, "_game_constants": consts}
+
+
+def mod_label(mod_id):
+    """'workshop/123/name' -> 'name'; ids match mod file names without .json."""
+    return str(mod_id).rsplit("/", 1)[-1]
+
+
 def inspect(save_text):
-    """Quick facts about a save: which mod it was started with."""
+    """Quick facts about a save: which mod or rule set it was started with."""
     save, _ = load_save(save_text)
     snap = save.get("mod_snapshot") or {}
-    return {"mod_set_id": snap.get("mod_set_id", ""),
-            "snapshot_modified": (snap.get("technology_meta") or {}).get("modified_at", ""),
+    meta = snap.get("technology_meta") or {}
+    sid = snap.get("mod_set_id", "")
+    is_set = str(sid).startswith(SET_PREFIX)
+    return {"mod_set_id": sid,
+            "is_set": is_set,
+            "set_name": meta.get("display_name", "") if is_set else "",
+            "set_mods": [str(m) for m in meta.get("rule_set_mods") or []] if is_set else [],
+            "snapshot_modified": meta.get("modified_at", ""),
             "day": save.get("current_day", 0),
             "warnings": version_warnings(save)}
 
 
-def run(save_text, mod_text, rules_text=None, mod_name=None, slot_name=None):
+def run(save_text, mod_text=None, rules_text=None, mod_name=None, slot_name=None, mods=None):
     """Returns dict(save_text, report=[lines], warnings=[lines]).
 
-    mod_name: the mod file's name without .json (its id), used to check it matches the save.
+    mods: [{"name": file name without .json (the mod id), "text": ...}] in the set's order. For a
+    save started with a single mod, mod_text / mod_name may be given instead.
     slot_name: the in-game save name (output file name without .json); keeps the original slot when None.
     """
     save, trailing = load_save(save_text)
-    mod = load_json(mod_text, "mod file")
+    if mods is None:
+        if mod_text is None:
+            raise ToolError("No mod file given.")
+        mods = [{"name": mod_name, "text": mod_text}]
+    if not mods:
+        raise ToolError("No mod file given.")
+    parsed = []
+    for i, m in enumerate(mods):
+        name = m.get("name") or f"mod {i + 1}"
+        d = load_json(m["text"], f"mod file {name}")
+        if not isinstance(d, dict) or "_meta" not in d or not any(mk in d for _, mk in SECTIONS):
+            raise ToolError(f"{name} does not look like an Imperium mod (no _meta / _components / _techs ...).")
+        parsed.append((name, d))
     rules = load_json(rules_text, "game rules file") if rules_text else None
     warnings = version_warnings(save)
     log = []
@@ -87,23 +232,40 @@ def run(save_text, mod_text, rules_text=None, mod_name=None, slot_name=None):
     hulls = {}
     if rules is not None:
         hulls = ((rules.get("_game_constants") or {}).get("hulls")) if isinstance(rules, dict) else None
-        if not hulls:
-            raise ToolError("The game rules file has no _game_constants.hulls. "
+        if not hulls or not isinstance(rules.get("_techs"), dict):
+            raise ToolError("The game rules file has no _game_constants.hulls or _techs. "
                             "Use <Imperium>/mods/_game_rules/game_rules.json.")
-    if not isinstance(mod, dict) or "_meta" not in mod or not any(mk in mod for _, mk in SECTIONS):
-        raise ToolError("The mod file does not look like an Imperium mod (no _meta / _components / _techs ...).")
-    if rules is not None and "game_version" in (mod.get("_meta") or {}) and "game_version" not in (rules.get("_meta") or {}):
-        warnings.append("The mod file looks like the game rules file and the other way round - check the two inputs.")
+        for name, d in parsed:
+            if "game_version" in (d.get("_meta") or {}):
+                warnings.append(f"{name} looks like the game rules file - check the inputs.")
     mod_id = snap["mod_set_id"]
-    if mod_name and mod_name != mod_id:
-        warnings.append(f"The save was started with mod '{mod_id}', but the mod file is '{mod_name}'. "
-                        "Applying a different mod can break the save.")
+    is_set = str(mod_id).startswith(SET_PREFIX)
+    names = [n for n, _ in parsed]
+    if is_set:
+        expected = [mod_label(m) for m in (snap.get("technology_meta") or {}).get("rule_set_mods") or []]
+        if expected and names != expected:
+            warnings.append("The save's rule set had these mods, in this order: " + ", ".join(expected)
+                            + ". Given: " + ", ".join(names) + ". A different list or order changes "
+                            "the rules and can break the save.")
+    else:
+        if len(parsed) > 1:
+            warnings.append(f"The save was started with the single mod '{mod_id}', but {len(parsed)} mod "
+                            "files were given; they are combined in the given order.")
+        if names[0] and names != [mod_label(mod_id)]:
+            warnings.append(f"The save was started with mod '{mod_id}', but the mod file is '{names[0]}'. "
+                            "Applying a different mod can break the save.")
     if rules is not None and (rules.get("_meta") or {}).get("game_version"):
         log.append(f"game rules from {rules['_meta']['game_version']}")
 
-    log.append(f"save: day {save.get('current_day')}, mod '{mod_id}'")
-    log.append(f"snapshot from mod modified {(snap.get('technology_meta') or {}).get('modified_at')}"
-               f"  ->  mod file modified {mod['_meta'].get('modified_at')}")
+    meta_in = snap.get("technology_meta") or {}
+    if is_set:
+        log.append(f"save: day {save.get('current_day')}, rule set '{meta_in.get('display_name', mod_id)}' "
+                   f"({mod_id}): " + ", ".join(names))
+    else:
+        log.append(f"save: day {save.get('current_day')}, mod '{mod_id}'")
+        log.append(f"snapshot from mod modified {meta_in.get('modified_at')}"
+                   f"  ->  mod file modified {parsed[0][1]['_meta'].get('modified_at')}")
+    mod = combine(parsed, rules, snap, log)
 
     used = ids_in_use(save)
     risky = []
@@ -157,8 +319,11 @@ def run(save_text, mod_text, rules_text=None, mod_name=None, slot_name=None):
 
     for sk, mk in SECTIONS:
         snap[sk] = mod.get(mk, {}) or {}
-    meta = dict(mod["_meta"])
-    meta["schema_version"] = float(meta.get("schema_version", 3))
+    if is_set:   # the game writes the set's own meta (name, mod list); keep it
+        meta = dict(meta_in)
+    else:
+        meta = dict(parsed[0][1]["_meta"])
+        meta["schema_version"] = float(meta.get("schema_version", 3))
     snap["technology_meta"] = meta
     if slot_name:
         save["save_slot"] = slot_name

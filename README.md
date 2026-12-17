@@ -45,9 +45,15 @@ the mod's current version:
 - When hull HP changed, it rescales ship HP (and the cached design stats). Species bonuses and
   current damage are kept.
 
-You need the save and the mod file, `<Imperium>/mods/<mod id>/<mod id>.json`. The game rules
-file (`<Imperium>/mods/_game_rules/game_rules.json`) is only needed when a mod version adds or
-removes a hull HP change. The tool tells you when it needs it.
+You need the save and the mod file, `<Imperium>/mods/<mod id>/<mod id>.json`. A save started
+from a **rule set** (game 1.1.7 and later) needs every mod of the set. The tool shows which, and
+combines them the way the game does: lower mods win, and a mod without a tech tree uses the
+standard one.
+
+The game rules file (`<Imperium>/mods/_game_rules/game_rules.json`) is needed when a mod
+version adds or removes a hull HP change, or when two mods of a rule set bring their own tech
+tree. The tool tells you when it needs it. With it, mods without a tech tree also get the
+current standard tree; without it, the save keeps the tree it has.
 
 ### Ruleset merger
 
