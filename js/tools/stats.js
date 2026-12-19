@@ -4,6 +4,7 @@ import { h, download, messages, errorItems, cleanName, SAVES_PATH } from "../ui.
 import { Axis, Chart, WarStrip, PALETTE, empireStyles, swatch, formatNumber, formatDelta } from "../chart.js";
 
 const PER = [["", "whole empire"], ["colonies", "per colony"], ["pops", "per pop"]];
+const PER_GROUPS = ["Economy", "Orbital defence"];   // where dividing makes sense
 
 export async function mount(root) {
   const loader = h("div.stats-load"), msgs = h("div.msgs"), body = h("div.stats-body");
@@ -165,7 +166,7 @@ export async function mount(root) {
     body.append(h("div.stats-bar", h("div.segs", tab("compare", "Compare empires"), tab("empire", "Single empire")), zoomNote, reset,
       h("span.grow"),
       h("button.small", { type: "button", title: "One row per save and empire, for spreadsheets", onclick: save("csv") }, "Export CSV"),
-      h("button.small", { type: "button", title: "A small file you can drop in here again, or share instead of the saves", onclick: save("json") }, "Export JSON")));
+      h("button.small", { type: "button", title: "One small file with all graphs of this game. Others can drop it in here, no saves needed.", onclick: save("json") }, "Export to share")));
     body.append(ui.tab === "compare" ? compareView(axis, parts) : empireView(axis, parts));
     dispose = () => parts.forEach(p => p.destroy());
   }
@@ -208,9 +209,9 @@ export async function mount(root) {
       const asTable = slot ? "" : h("button.small", { type: "button", onclick: () => { ui.table = !ui.table; update(); } }, "Table");
       panels.append(h("div.panel", h("div.row-flex", select, per, help, h("span.grow"), asTable, second), chart.el, table));
       charts.push(() => {
-        const m = metric(ui.metrics[slot]), economy = m.group === "Economy";
-        per.classList.toggle("hidden", !economy);
-        const by = economy ? ui.per[slot] : "", decimals = by ? 2 : m.decimals;
+        const m = metric(ui.metrics[slot]), divisible = PER_GROUPS.includes(m.group);
+        per.classList.toggle("hidden", !divisible);
+        const by = divisible ? ui.per[slot] : "", decimals = by ? 2 : m.decimals;
         help.textContent = m.help;
         const list = data.empires.filter(e => ui.shown.has(e.id)).map(e => ({ id: e.id, name: e.name, ...data.styles[e.id],
           width: e.id === data.player ? 3.5 : 1.8, values: valuesOf(m.key, by, e.id) }))
@@ -288,6 +289,11 @@ export async function mount(root) {
       note: id === data.player ? "Your unspent espionage IP counts as counter-espionage." : "" });
     card("Ships by size", "stack", colored(["tiny", "small", "medium", "large", "giant"].map(z => [z[0].toUpperCase() + z.slice(1), S("ships_" + z)])), { total: true });
     card("Fleet power", "line", colored([["Fleet power", S("power")]]));
+    const perColony = key => S(key).map((v, i) => v == null || !S("colonies")[i] ? null : v / S("colonies")[i]);
+    const defence = value => colored([["Battery firepower", value("def_fire")], ["Shield strength", value("def_shield")]]);
+    card("Orbital defences", "line", defence(S), { note: "Firepower: damage per combat round if every shot hits. Shields: damage they can still absorb." });
+    card("Orbital defences, average per colony", "line", defence(perColony), { decimals: 1 });
+    card("Batteries and shields", "stack", colored([d.shields, d.batteries].flatMap(x => Object.keys(x).sort().map(name => [name, x[name]]))), { total: true });
     const gone = S("ships_gone"), war = S("warships_gone");
     card("Ships gained and gone between saves", "bars", colored([["Gained", S("ships_built")], ["Warships gone", war.map(v => v == null ? null : -v)],
       ["Other ships gone", gone.map((v, i) => v == null ? null : war[i] - v)]]), { note: "Gone: destroyed, scrapped or used up, for example to found a colony." });

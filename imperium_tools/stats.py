@@ -9,13 +9,14 @@ Every number comes from a save; nothing is invented between saves. What a save d
 calculated, and marked so in METRICS:
   working pops   pops employed by the buildings of a colony (automated buildings need none)
   IP income      the game's treaty and Senate rules; war reparations are not included
+  orbitals       firepower is strength x shots per round; shield strength is what is left of it
   fleet power    the game's combat power formula, for ships with at least one weapon
   research made  research per year added up between saves
 """
 import hashlib, json, math
 from collections import Counter
 
-from .gamedata import BUILDING_NAMES, COMPONENTS, HULLS, POP_COST
+from .gamedata import BUILDING_NAMES, COMPONENTS, HULLS, ORBITALS, POP_COST
 from .savefmt import ToolError, load_json, load_save
 
 FORMAT = "imperium-stats"
@@ -63,6 +64,13 @@ METRICS = {
     "ships_gone": ("Ships gone since the save before", "Fleet", 0,
                    "Destroyed, scrapped or used up, for example to found a colony. A save doesn't say which."),
     "warships_gone": ("Warships gone since the save before", "Fleet", 0, "Destroyed, scrapped or captured."),
+    "def_fire": ("Battery firepower", "Orbital defence", 0,
+                 "Attack: damage per combat round if every shot of every orbital battery hits."),
+    "def_shield": ("Shield strength", "Orbital defence", 0,
+                   "Defence: damage the orbital shields can still absorb, recent damage subtracted."),
+    "def_batteries": ("Orbital batteries", "Orbital defence", 0, ""),
+    "def_shields": ("Orbital shields", "Orbital defence", 0, ""),
+    "def_cover": ("Colonies with a battery or shield, %", "Orbital defence", 0, ""),
     "seats": ("Senate: backers", "Senate", 0, "Empires that pledged their vote to this candidate, itself included."),
     "backing": ("Senate: pops behind the candidate", "Senate", 0,
                 "Colony pops of all empires that pledged their vote to this candidate."),
@@ -99,8 +107,13 @@ def empire_name(ident):
     return EMPIRE_NAMES.get(ident) or nice(ident)
 
 
+def split_mark(ident):
+    """tiered_ships: "laser_battery_orbital_mk2" -> ("laser_battery_orbital", " Mk II")"""
+    return (ident[:-4], " Mk " + "I" * int(ident[-1])) if ident[-4:] in ("_mk2", "_mk3") else (ident, "")
+
+
 def building_name(ident):
-    base, mk = (ident[:-4], " Mk " + "I" * int(ident[-1])) if ident[-4:] in ("_mk2", "_mk3") else (ident, "")
+    base, mk = split_mark(ident)
     return (BUILDING_NAMES.get(base) or nice(base)) + mk
 
 
@@ -144,6 +157,28 @@ class Rules:
 
     def jobs(self, ident):
         return (self.structures.get(ident) or {}).get("pop_cost", POP_COST.get(ident, 1)) or 0
+
+    def orbital(self, ident):
+        strength, shots = ORBITALS.get(ident, (0, 0))
+        mod = self.structures.get(ident) or {}
+        return mod.get("defense_strength", strength) or 0, mod.get("shots_per_round", shots) or 0
+
+
+def orbital_defences(colony, rules):
+    """(battery damage per round, shield strength left, {id: batteries}, {id: shields})"""
+    fire = shield = 0
+    batteries, shields = Counter(), Counter()
+    for slot, ident in enumerate(colony.get("orbital_structures") or []):
+        if not ident or ":" in ident:                                   # empty, or a docked ship
+            continue
+        strength, shots = rules.orbital(ident)
+        if strength and shots:
+            fire += strength * shots
+            batteries[ident] += 1
+        elif strength:
+            shield += colony.get(f"orbital_shield_hp_{slot}", strength)  # stored only while damaged
+            shields[ident] += 1
+    return fire, shield, batteries, shields
 
 
 def working_pops(colony, rules):
@@ -248,6 +283,7 @@ def extract(text, name=""):
         techs = {t: num((rules.techs.get(t) or {}).get("base_cost_days")) for t in s.get("researched_techs") or []}
         e = empires[sid] = dict(alive=bool(s.get("alive", True)), capital=s.get("capital_planet_id") or "",
                                 pop=0, working=0, automated=0, industry=0, research=0, prosperity=0, buildings=Counter(),
+                                fire=0, shield=0, batteries=Counter(), shields=Counter(), covered=0,
                                 techs=techs, progress=num(s.get("research_progress")) if s.get("current_research") else 0,
                                 spend=Counter(), income=0, capacity=0, relations={})
         if e["alive"]:
@@ -269,12 +305,18 @@ def extract(text, name=""):
         e["pop"] += c.get("population") or 0
         e["working"] += working_pops(c, rules)
         e["automated"] += sum(1 for t in c.get("grid_squares") or [] if t.get("automated"))
+        fire, shield, batteries, shields = orbital_defences(c, rules)
+        e["fire"] += fire
+        e["shield"] += shield
+        e["batteries"].update(batteries)
+        e["shields"].update(shields)
+        e["covered"] += bool(batteries or shields)
         for key in ("industry", "research", "prosperity"):
             e[key] += c.get(key + "_per_day") or 0
         e["buildings"].update(t["structure_id"] for t in c.get("grid_squares") or [] if t.get("structure_id"))
         e["buildings"].update(o for o in c.get("orbital_structures") or [] if o and ":" not in o)
     for e in empires.values():
-        for key in ("pop", "working", "industry", "research", "prosperity"):
+        for key in ("pop", "working", "industry", "research", "prosperity", "fire", "shield"):
             e[key] = num(e[key])
         e["spend"] = {k: num(v) for k, v in e["spend"].items() if v}
         e["buildings"] = dict(e["buildings"])
@@ -412,7 +454,7 @@ def build(points):
     n = len(points)
     series = {m: {e: [None] * n for e in ids} for m in METRICS}
     notes = {e: [""] * n for e in ids}
-    detail = {e: dict(crew=[None] * n, cargo=[None] * n, spend={}, buildings={}, types={}, relations={}) for e in ids}
+    detail = {e: dict(crew=[None] * n, cargo=[None] * n, spend={}, buildings={}, types={}, batteries={}, shields={}, relations={}) for e in ids}
     made = {}                                                # empire: (save number, research made, research per year)
 
     for i, p in enumerate(points):
@@ -459,6 +501,9 @@ def build(points):
                 xp_best=max((s[7] for s in fleet), default=None),
                 ships_built=gained[e] if prev else None, ships_gone=gone[e] if prev else None,
                 warships_gone=war_gone[e] if prev else None)
+            if "fire" in x:                                  # not in files exported before version 0.6.0
+                v.update(def_fire=x["fire"], def_shield=x["shield"], def_batteries=sum(x["batteries"].values()),
+                         def_shields=sum(x["shields"].values()), def_cover=100 * x["covered"] / len(planets) if planets else None)
             for size in HULL_SIZES:
                 v["ships_" + size] = sum(1 for s in fleet if s[1] == size)
             if e in p["senate"]["candidates"]:
@@ -475,6 +520,9 @@ def build(points):
             for b, count in x["buildings"].items():
                 d["types"].setdefault(b, [0] * n)[i] = count
                 d["buildings"].setdefault(building_group(b), [0] * n)[i] += count
+            for kind in ("batteries", "shields"):            # all marks of one type together
+                for b, count in x.get(kind, {}).items():
+                    d[kind].setdefault(building_name(split_mark(b)[0]), [0] * n)[i] += count
             for other, warmth in x["relations"].items():
                 d["relations"].setdefault(other, [None] * n)[i] = warmth
 

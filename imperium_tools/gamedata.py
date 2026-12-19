@@ -1,6 +1,7 @@
 """A few numbers of the standard game that saves don't contain (a save stores only what its mod changes).
 
-Only what the statistics need: what a ship part or hull is worth, and how many pops a building employs.
+Only what the statistics need: what a ship part or hull is worth, how many pops a building employs and
+how strong orbital defences are.
 A mod's own values, stored in the save, always win over these. Values from game version 1.1.7.
 """
 
@@ -99,6 +100,16 @@ HULLS = {
 
 # buildings that employ a number of pops other than 1
 POP_COST = {"transport_tubes": 0, "habitat": 0, "outpost": 0, "endless_party": 0, "scientist_takeover": 0, "mega_tower": 2, "alien_hospitality": 0, "mega_pack": 0, "terraform_project": 0}
+
+# orbital defences: (strength, shots per round). Without shots it is a shield, and strength is what it absorbs.
+ORBITALS = {
+    "cloak_shield_orbital": (15, 0),
+    "basic_shield_orbital": (10, 0),
+    "grand_shield_orbital": (35, 0),
+    "rocket_battery_orbital": (7, 1),
+    "laser_battery_orbital": (8, 2),
+    "grand_battery_orbital": (10, 3),
+}
 
 # names that differ from the id
 BUILDING_NAMES = {

@@ -85,7 +85,7 @@ graphs; the save archiver below collects them while you play.
 
 - **Compare empires:** one metric for all empires over the years, with an optional second graph.
   Territory, pops (working, idle, on ships), industry, research, prosperity, technologies, influence
-  points, fleets, veterancy and Senate support. Wars and big events are shown below. Drag to zoom, hover
+  points, fleets, orbital defences, veterancy and Senate support. Wars and big events are shown below. Drag to zoom, hover
   for values and the change since the save before.
 - **Single empire:** pops, output, influence spending, ships, buildings, relations, the order of its
   technologies and its wars.
@@ -110,8 +110,10 @@ every autosave and manual save into a folder per game, so you keep the whole his
 1. Download [ImperiumSaveArchiver.cmd](archiver/ImperiumSaveArchiver.cmd) and
    [ImperiumSaveArchiver.ps1](archiver/ImperiumSaveArchiver.ps1) into the same folder.
 2. In Steam, right-click Imperium > Properties > General > Launch Options, and enter
-   `"C:\path\to\ImperiumSaveArchiver.cmd" %command%`. Or skip this step and double-click the `.cmd`
-   before you play.
+   `"C:\path\to\ImperiumSaveArchiver.cmd" %command%`.
+
+The Steam overlay (Shift+Tab) doesn't work this way. If you use it, skip step 2, leave the Launch
+Options empty and start the game by double-clicking the `.cmd` (or a shortcut to it) instead.
 
 It runs in a minimised window, starts with the game and closes with it.
 
