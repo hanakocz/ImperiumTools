@@ -112,8 +112,9 @@ every autosave and manual save into a folder per game, so you keep the whole his
 2. In Steam, right-click Imperium > Properties > General > Launch Options, and enter
    `"C:\path\to\ImperiumSaveArchiver.cmd" %command%`.
 
-The Steam overlay (Shift+Tab) doesn't work this way. If you use it, skip step 2, leave the Launch
-Options empty and start the game by double-clicking the `.cmd` (or a shortcut to it) instead.
+The Steam overlay (Shift+Tab) doesn't work this way. If you use it, skip step 2 and start the
+game by double-clicking the `.cmd` (or a shortcut to it) instead. The Launch Options have to be empty:
+Steam applies them to every start, so delete the line if you entered it before.
 
 It runs in a minimised window, starts with the game and closes with it.
 

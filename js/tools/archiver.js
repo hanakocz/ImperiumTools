@@ -33,8 +33,8 @@ export function mount(root) {
 
   root.append(h("div.tool-guide",
     h("div.panel", steps,
-      h("p.hint", "Use the Steam overlay (Shift+Tab)? It doesn't work when the game starts this way. Skip step 2, leave the Launch Options empty " +
-        "and always start the game by double-clicking the .cmd file instead. You can make a shortcut to it on your desktop.")),
+      h("p.hint", "Use the Steam overlay (Shift+Tab)? It doesn't work when the game starts this way. Skip step 2 and always start the game " +
+        "by double-clicking the .cmd file instead. The Launch Options have to be empty, so delete the line if you entered it before. You can make a shortcut to it on your desktop.")),
     h("div.msg.info", { html:
       "<b>What it does:</b> the game keeps only the last 3 autosaves. While you play, the script copies every " +
       "autosave and manual save into a folder per game, named by the day in the game." }),
