@@ -58,6 +58,7 @@ export class Axis {
     this.pad = days.length > 1 ? 0 : 5;
     this.listeners = new Set();
     this.hoverIndex = null;
+    this.until = null;              // playback: number of the last save to show, null for all
     this.full = [days[0] - this.pad, days[days.length - 1] + this.pad];
     [this.lo, this.hi] = this.full;
   }
@@ -68,12 +69,18 @@ export class Axis {
     this.lo = lo; this.hi = hi; this.listeners.forEach(f => f("zoom"));
   }
   reset() { this.zoom(...this.full); }
+  show(until) {
+    this.until = until;
+    if (until != null && this.hoverIndex > until) this.hoverIndex = null;
+    this.listeners.forEach(f => f("zoom"));
+  }
+  shown(i) { return this.until == null || i <= this.until; }
   get zoomed() { return this.lo > this.full[0] || this.hi < this.full[1]; }
   hover(i) { if (i !== this.hoverIndex) { this.hoverIndex = i; this.listeners.forEach(f => f("hover")); } }
   nearest(x) {
     let best = null;
     this.days.forEach((d, i) => {
-      if (d >= this.lo && d <= this.hi && (best == null || Math.abs(d - x) < Math.abs(this.days[best] - x))) best = i;
+      if (this.shown(i) && d >= this.lo && d <= this.hi && (best == null || Math.abs(d - x) < Math.abs(this.days[best] - x))) best = i;
     });
     return best;
   }
@@ -135,7 +142,7 @@ export class Chart {
   /** Stacks turn values into [from, to] bands; lines keep plain values. */
   bands() {
     const n = this.axis.days.length, up = Array(n).fill(0), down = Array(n).fill(0);
-    return this.spec.series.map(se => se.values.map((v, i) => {
+    return this.series.map(se => se.values.map((v, i) => {
       if (v == null) return null;
       const base = v < 0 ? down : up, from = base[i];
       base[i] += v;
@@ -153,7 +160,7 @@ export class Chart {
       if (i + 1 < vals.length && vals[i + 1] != null)
         for (const x of [lo, hi]) if (days[i] < x && x < days[i + 1]) all.push(at(vals, i, i + 1, x));
     });
-    if (this.spec.kind === "line") this.spec.series.forEach(se => scan(se.values));
+    if (this.spec.kind === "line") this.series.forEach(se => scan(se.values));
     else this.bandList.forEach(b => { scan(b.map(v => v && v[1])); });
     let min = Math.min(...all), max = Math.max(...all);
     if (max === min) max = min + 1;
@@ -163,7 +170,9 @@ export class Chart {
 
   draw() {
     if (!this.spec || !this.width) return;
-    const { kind, series, labels } = this.spec, { days, lo, hi } = this.axis;
+    const { kind, labels } = this.spec, { axis } = this, { days, lo, hi } = axis;
+    const series = this.series = axis.until == null ? this.spec.series
+      : this.spec.series.map(se => ({ ...se, values: se.values.map((v, i) => axis.shown(i) ? v : null) }));
     const right = labels ? Math.min(128, this.width * .24) : 14;
     this.plotW = this.width - LEFT - right;
     this.height = labels ? Math.max(this.minHeight, series.length * 13.5 + TOP + BOTTOM + 10) : this.minHeight;   // room for every name
@@ -186,7 +195,7 @@ export class Chart {
     for (const d of niceTicks(lo, hi, Math.max(2, this.plotW / 90)).filter(Number.isInteger))
       grid.append(s("text", { x: this.px(d), y: this.height - 6, "text-anchor": "middle" }, d));
     const saves = s("g", { class: "save-ticks" });
-    for (const d of days) if (d >= lo && d <= hi)
+    for (const [i, d] of days.entries()) if (d >= lo && d <= hi && axis.shown(i))
       saves.append(s("line", { x1: this.px(d), x2: this.px(d), y1: TOP + this.plotH, y2: TOP + this.plotH + 4 }));
     svg.append(grid, saves);
 
@@ -242,21 +251,22 @@ export class Chart {
     });
   }
   drawLabels() {
-    const { days, hi, lo } = this.axis, rows = [];
-    for (const se of this.spec.series) {
+    const { days, hi, lo, until } = this.axis, rows = [];
+    for (const se of this.series) {
       let last = -1;
       se.values.forEach((v, i) => { if (v != null && days[i] <= hi) last = i; });
       if (last < 0 || days[last] < lo) continue;
       let v = se.values[last];
       const next = se.values[last + 1];
       if (next != null && days[last] < hi) v += (next - v) * (hi - days[last]) / (days[last + 1] - days[last]);
-      rows.push({ se, y: this.py(v), ended: next == null && last < days.length - 1 });
+      rows.push({ se, y: this.py(v), ended: next == null && last < (until ?? days.length - 1) });
     }
     rows.sort((a, b) => a.y - b.y);
     const gap = 13.5, bottom = TOP + this.plotH + 6;
     rows.forEach((r, i) => { r.at = Math.max(r.y, i ? rows[i - 1].at + gap : TOP + 2); });
     for (let i = rows.length - 1, max = bottom; i >= 0; i--, max -= gap) rows[i].at = Math.min(rows[i].at, max);
-    const x = LEFT + this.plotW;
+    // during playback the names travel with the line ends
+    const x = until == null ? LEFT + this.plotW : Math.max(LEFT, Math.min(LEFT + this.plotW, this.px(days[until])));
     for (const r of rows) {
       const g = s("g", { class: "end-label" },
         s("path", { d: `M${x + 4},${r.y}L${x + 12},${r.at}H${x + 18}`, fill: "none", stroke: r.se.color, "stroke-width": 1.5 }),
@@ -370,12 +380,13 @@ export class WarStrip {
 
   draw() {
     if (!this.spec || !this.width) return;
-    const { lo, hi } = this.axis, { wars, events, styles, names } = this.spec;
+    const { lo, hi, days, until } = this.axis, { wars, events, styles, names } = this.spec;
+    const now = until == null ? Infinity : days[until];
     this.plotW = this.width - LEFT - Math.min(128, this.width * .24);
     const body = s("g"), rowH = 20, first = 24, rows = [];
     for (const w of wars) {
-      if (w.end < lo || w.start > hi) continue;
-      const x = Math.max(LEFT, this.px(w.start)), x2 = Math.max(x + 5, Math.min(LEFT + this.plotW, this.px(w.end)));
+      if (w.end < lo || w.start > hi || w.start > now) continue;
+      const x = Math.max(LEFT, this.px(w.start)), x2 = Math.max(x + 5, Math.min(LEFT + this.plotW, this.px(Math.min(w.end, now))));
       let r = rows.findIndex(end => end + 3 < x);
       if (r < 0) r = rows.push(0) - 1;
       rows[r] = x2;
@@ -391,7 +402,7 @@ export class WarStrip {
     }
     const marks = [];
     for (const e of events) {
-      if (e.day < lo || e.day > hi) continue;
+      if (e.day < lo || e.day > hi || e.day > now) continue;
       const x = this.px(e.day), last = marks[marks.length - 1];
       if (last && x - last.x < 15) last.list.push(e); else marks.push({ x, list: [e] });
     }

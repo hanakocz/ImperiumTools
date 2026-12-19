@@ -91,6 +91,7 @@ graphs; the save archiver below collects them while you play.
   technologies and its wars.
 - Saves are sorted into games. If you reloaded an older save, the run you played last is used; you can
   choose other saves in the list.
+- **Play** adds the saves one after the other, so you can watch the game unfold.
 - Every point is a real save, the lines only connect them.
 - Export as CSV for spreadsheets, or as a small packed file that loads here again.
 - Share a game by link: press **Export to share**, upload the file to Dropbox or as a

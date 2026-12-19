@@ -4,6 +4,7 @@ import { h, download, messages, errorItems, cleanName, SAVES_PATH } from "../ui.
 import { Axis, Chart, WarStrip, PALETTE, empireStyles, swatch, formatNumber, formatDelta } from "../chart.js";
 
 const PER = [["", "whole empire"], ["colonies", "per colony"], ["pops", "per pop"]];
+const SPEEDS = [1, 2, 5, 10, 20];       // playback, saves per second
 const PER_GROUPS = ["Economy", "Orbital defence"];   // where dividing makes sense
 
 const LINK = "#stats?from=";      // the page address of statistics that are read from the web
@@ -37,7 +38,7 @@ async function readText(answer) {
 export async function mount(root) {
   const loader = h("div.stats-load"), msgs = h("div.msgs"), body = h("div.stats-body");
   let games = [], game = null, used = new Set(), data = null, busy = false, dispose = () => {}, buildNo = 0;
-  const ui = { tab: "compare", metrics: ["colonies", null], per: ["", ""], shown: null, empire: null, zoom: null, table: false, othersView: true, typeYears: [null, null] };
+  const ui = { tab: "compare", metrics: ["colonies", null], per: ["", ""], shown: null, empire: null, zoom: null, table: false, othersView: true, typeYears: [null, null], at: null, playing: false, speed: 1 };
 
   // ---------------------------------------------------------------- loading files
   const files = h("input", { type: "file", accept: ".json,application/json", multiple: true, hidden: true });
@@ -155,7 +156,11 @@ export async function mount(root) {
     used = new Set(g.saves.filter(x => x.used).map(x => x.index));
     drawGame(); await rebuild();
   }
-  function drawGame(open = false) {
+  /** Redraws the list of saves. `keep` is the number of the save just clicked: it stays in place and focused. */
+  function drawGame(open = false, keep = null) {
+    const spot = () => { const tr = gameBox.querySelector(`tr[data-save="${keep}"]`); return tr && { tr, top: tr.getBoundingClientRect().top }; };
+    const list = gameBox.querySelector(".saves .scroll"), scrolled = list ? list.scrollTop : 0;
+    const before = keep == null ? null : spot(), control = document.activeElement && document.activeElement.localName;
     const pickGame = games.length > 1
       ? h("select", { "aria-label": "Game", onchange: e => selectGame(games[e.target.value]) },
         games.map((g, i) => h("option", { value: i, selected: g === game }, `${g.label} (${g.saves.length} saves)`)))
@@ -164,18 +169,18 @@ export async function mount(root) {
     const rows = game.saves.map(x => {
       const twin = game.saves.some(y => y !== x && y.day === x.day);
       const why = used.has(x.index) ? (twin ? "used for this year" : "") : twin ? "another save of this year" : "not used";
-      return h("tr" + (used.has(x.index) ? "" : ".unused"),
+      return h("tr" + (used.has(x.index) ? "" : ".unused"), { "data-save": x.index },
         h("td", h("label.check", h("input", { type: "checkbox", checked: used.has(x.index), onchange: e => {
           if (e.target.checked) {
             game.saves.filter(y => y.day === x.day).forEach(y => used.delete(y.index));
             used.add(x.index);
           } else used.delete(x.index);
-          drawGame(true); rebuild();
+          drawGame(true, x.index); rebuild();
         } }), String(x.day))),
         h("td", x.date.replace("T", " ")), h("td", x.name), h("td.why", why),
         h("td", h("button.small", { type: "button", title: "Use this save and the ones that were played before it", onclick: async () => {
           used = new Set(await py.call("stats", "session_run", { last: x.index }));
-          drawGame(true); rebuild();
+          drawGame(true, x.index); rebuild();
         } }, "Use run up to here")));
     });
     const reset = h("button.small", { type: "button", onclick: () => selectGame(game) }, "Back to the run played last");
@@ -184,15 +189,27 @@ export async function mount(root) {
         "after a reload only the run you played last counts. You can choose differently in the list of saves.") : "",
       h("details.saves", { open }, h("summary", `Saves: ${used.size} of ${game.saves.length} used`),
         h("div.scroll", h("table.data", h("thead", h("tr", ["Year", "Saved", "File", "", ""].map(t => h("th", t)))), h("tbody", rows))), reset));
+    if (!before) return;
+    gameBox.querySelector(".saves .scroll").scrollTop = scrolled;
+    const after = spot();
+    scrollBy(0, after.top - before.top);                    // a message above the list may have moved it
+    after.tr.querySelector(control === "input" ? "input" : "button").focus({ preventScroll: true });
   }
 
-  async function rebuild() {
+  let building = false, again = false;
+  async function rebuild() {                                // many quick clicks: skip to the newest choice
+    if (building) { again = true; return; }
+    building = true;
+    try { do { again = false; await buildNow(); } while (again); } finally { building = false; }
+  }
+  async function buildNow() {
     const no = ++buildNo;
     let built;
     try { built = await py.call("stats", "session_build", { indexes: [...used] }); }
     catch (e) { if (no === buildNo) { dispose(); body.replaceChildren(); messages(msgs, errorItems(e)); } return; }
     if (no !== buildNo) return;
-    data = built;
+    if (again) return;
+    data = built; ui.at = null; ui.playing = false;
     data.names = Object.fromEntries(data.empires.map(e => [e.id, e.name]));
     data.styles = empireStyles(data.empires);
     const ids = data.empires.map(e => e.id);
@@ -219,7 +236,10 @@ export async function mount(root) {
   }
 
   function render() {
-    dispose(); body.replaceChildren();
+    dispose();
+    body.style.minHeight = body.offsetHeight + "px";        // the page must not jump while the graphs are redrawn
+    requestAnimationFrame(() => requestAnimationFrame(() => { body.style.minHeight = ""; }));
+    body.replaceChildren();
     const axis = new Axis(data.days), parts = [];
     const reset = h("button.small", { type: "button", onclick: () => axis.reset() }, "Show all years");
     const zoomNote = h("span.note", "Drag across a graph to zoom in, double-click to zoom out.");
@@ -228,6 +248,7 @@ export async function mount(root) {
       ui.zoom = axis.zoomed ? [axis.lo, axis.hi] : null;
     };
     if (ui.zoom) axis.zoom(...ui.zoom);
+    if (ui.at != null) axis.show(ui.at);
     axis.on(sync); sync();
     const tab = (id, text) => h("button.seg" + (ui.tab === id ? ".on" : ""), { type: "button", onclick: () => { ui.tab = id; render(); } }, text);
     const save = kind => async () => {
@@ -241,8 +262,42 @@ export async function mount(root) {
       h("span.grow"),
       h("button.small", { type: "button", title: "One row per save and empire, for spreadsheets", onclick: save("csv") }, "Export CSV"),
       h("button.small", { type: "button", title: "One small file with all graphs of this game. Others can drop it in here, or you upload it and share a link.", onclick: save("json") }, "Export to share")));
+    if (data.days.length > 2) body.append(player(axis, parts));
     body.append(ui.tab === "compare" ? compareView(axis, parts) : empireView(axis, parts));
     dispose = () => parts.forEach(p => p.destroy());
+  }
+
+  /** Adds the saves to the graphs one after the other, to watch the game unfold. */
+  function player(axis, parts) {
+    const last = data.days.length - 1;
+    let timer = null;
+    const button = h("button.play", { type: "button", onclick: () => {
+      ui.playing = !ui.playing;
+      if (ui.playing && (ui.at == null || ui.at >= last)) show(0);
+      tick(); label();
+    } });
+    const slider = h("input.grow", { type: "range", min: 0, max: last, value: ui.at ?? last, "aria-label": "Show the saves up to this one",
+      oninput: e => { ui.playing = false; show(+e.target.value); tick(); label(); } });
+    const year = h("b.play-year");
+    const speed = h("select", { "aria-label": "Playback speed", onchange: e => { ui.speed = +e.target.value; tick(); } },
+      SPEEDS.map(n => h("option", { value: n, selected: n === ui.speed }, `${n} save${n > 1 ? "s" : ""} per second`)));
+    function label() {
+      button.textContent = ui.playing ? "❚❚ Pause" : "▶ Play";
+      year.textContent = `Year ${data.days[ui.at ?? last]}`;
+      slider.setAttribute("aria-valuetext", year.textContent);
+    }
+    function show(i) { ui.at = i >= last ? null : i; slider.value = i; axis.show(ui.at); }
+    function tick() {
+      clearTimeout(timer);
+      if (ui.playing) timer = setTimeout(() => {
+        show((ui.at ?? last) + 1);
+        if (ui.at == null) ui.playing = false;
+        tick(); label();
+      }, 1000 / ui.speed);
+    }
+    parts.push({ destroy: () => clearTimeout(timer) });
+    label(); tick();
+    return h("div.player", button, slider, year, speed);
   }
 
   // ---------------------------------------------------------------- compare empires
