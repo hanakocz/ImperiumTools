@@ -7,6 +7,7 @@ ALLOWED = {
     "galaxy": {"inspect", "run", "option_table"},
     "mod_update": {"inspect", "run"},
     "rules_merge": {"inspect", "run"},
+    "stats": {"session_add", "session_games", "session_run", "session_build", "session_export", "session_clear"},
 }
 
 

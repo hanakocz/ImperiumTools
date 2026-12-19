@@ -5,13 +5,14 @@
   python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
   python cli.py rules-merge <mod1> <mod2> ... --game-dir "<Imperium install folder>" [--name "My Mix"]
   python cli.py rules-merge <mod1.json> <mod2.json> ... --rules <game_rules.json> [-o merged.json]
+  python cli.py stats <saves or folders> ... [-o stats.json] [--csv stats.csv]
   python cli.py <tool> --help
 
 The source save is never modified. Outputs go next to it unless -o is given.
 """
 import argparse, glob, os, shutil, sys
 
-from imperium_tools import galaxy, mod_update, rules_merge
+from imperium_tools import galaxy, mod_update, rules_merge, stats
 from imperium_tools.savefmt import ToolError
 
 
@@ -141,6 +142,39 @@ def cmd_rules_merge(a):
             print(f"copied icons {src} -> {dst}")
 
 
+def cmd_stats(a):
+    files = []
+    for p in a.saves:
+        if os.path.isdir(p):
+            files += sorted(glob.glob(os.path.join(glob.escape(p), "**", "*.json"), recursive=True))
+        else:
+            files.append(p)
+    points = []
+    for f in files:
+        if os.path.basename(f) == "archive-info.json":
+            continue
+        try:
+            points += stats.extract(read(f), os.path.basename(f))
+        except (OSError, UnicodeDecodeError, ToolError) as e:
+            print(f"skipped {f}: {e}", file=sys.stderr)
+    if not points:
+        raise ToolError("No saves found.")
+    found = stats.games(points)
+    for i, g in enumerate(found, 1):
+        print(f"{i}. {g['label']}: {len(g['saves'])} saves, {sum(s['used'] for s in g['saves'])} used")
+    if not 1 <= a.game <= len(found):
+        raise ToolError(f"--game must be 1 to {len(found)}.")
+    if len(found) > 1 and (a.out or a.csv):
+        print(f"exporting game {a.game} (choose another with --game)")
+    chosen = [points[s["index"]] for s in found[a.game - 1]["saves"] if s["used"]]
+    for path, make in ((a.out, lambda: stats.to_json(chosen)), (a.csv, lambda: stats.to_csv(stats.build(chosen)))):
+        if path:
+            if os.path.exists(path) and not a.force:
+                raise ToolError(f"{path} exists; pass --force to overwrite it.")
+            write(path, make())
+            print("wrote", path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ImperiumTools: save file tools for Imperium (unofficial).")
     sub = ap.add_subparsers(dest="tool", required=True)
@@ -193,6 +227,15 @@ def main(argv=None):
     r.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
     r.add_argument("--dry-run", action="store_true", help="only print the report")
     r.set_defaults(func=cmd_rules_merge)
+
+    s = sub.add_parser("stats", help="statistics of a game from a series of its saves, as JSON or CSV",
+                       description=stats.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("saves", nargs="+", help="save files or folders (searched with subfolders)")
+    s.add_argument("--game", type=int, default=1, help="which game to export when the saves are from several (default 1, the one played last)")
+    s.add_argument("-o", "--out", help="write the statistics as JSON; the web page can load this file")
+    s.add_argument("--csv", help="write a table with one row per save and empire")
+    s.add_argument("--force", action="store_true", help="overwrite the output files if they exist")
+    s.set_defaults(func=cmd_stats)
 
     a = ap.parse_args(argv)
     try:

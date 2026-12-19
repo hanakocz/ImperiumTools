@@ -1,0 +1,319 @@
+// Statistics tab: many saves of one game -> graphs comparing the empires over time.
+import { py } from "../py.js";
+import { h, download, messages, errorItems, cleanName, SAVES_PATH } from "../ui.js";
+import { Axis, Chart, WarStrip, PALETTE, empireStyles, swatch, formatNumber, formatDelta } from "../chart.js";
+
+const PER = [["", "whole empire"], ["colonies", "per colony"], ["pops", "per pop"]];
+
+export async function mount(root) {
+  const loader = h("div.stats-load"), msgs = h("div.msgs"), body = h("div.stats-body");
+  let games = [], game = null, used = new Set(), data = null, busy = false, dispose = () => {}, buildNo = 0;
+  const ui = { tab: "compare", metrics: ["colonies", null], per: ["", ""], shown: null, empire: null, zoom: null, table: false, othersView: true };
+
+  // ---------------------------------------------------------------- loading files
+  const files = h("input", { type: "file", accept: ".json,application/json", multiple: true, hidden: true });
+  const folder = h("input", { type: "file", webkitdirectory: true, hidden: true });
+  const progress = h("span.note");
+  const clear = h("button.hidden", { type: "button", onclick: async () => {
+    if (busy) return;
+    await py.call("stats", "session_clear");
+    messages(msgs, []); await refreshGames(null);
+  } }, "Remove all saves");
+  const drop = h("div.drop", h("span.drop-title", "Drop saves or whole folders here"),
+    h("div.actions-left",
+      h("button", { type: "button", onclick: () => files.click() }, "Choose files"),
+      h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), clear, progress),
+    h("span.drop-hint", { html: `The more saves of a game, the finer the graphs. The <a href="#archiver">save archiver</a> collects them ` +
+      `while you play. Saves are in <code>${SAVES_PATH}</code>, the archive in <code>savearchive</code> next to it.` }), files, folder);
+  for (const input of [files, folder]) input.addEventListener("change", () => { const f = [...input.files]; input.value = ""; load(f); });
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", async e => {
+    e.preventDefault(); drop.classList.remove("over");
+    const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    load(entries.length ? (await Promise.all(entries.map(walk))).flat() : [...e.dataTransfer.files]);
+  });
+  async function walk(entry) {
+    if (entry.isFile) return [await new Promise((ok, no) => entry.file(ok, no))];
+    const reader = entry.createReader(), out = [];
+    for (;;) {                                              // a reader returns at most 100 entries at a time
+      const part = await new Promise((ok, no) => reader.readEntries(ok, no));
+      if (!part.length) break;
+      out.push(...(await Promise.all(part.map(walk))).flat());
+    }
+    return out;
+  }
+
+  async function load(list) {
+    if (busy) return;
+    list = list.filter(f => /\.json$/i.test(f.name) && f.name !== "archive-info.json");
+    if (!list.length) { messages(msgs, [{ level: "warn", text: "No .json files in there." }]); return; }
+    busy = true; messages(msgs, []);
+    const failed = []; let added = 0, again = 0;
+    for (const [i, f] of list.entries()) {
+      progress.textContent = `Reading ${i + 1} of ${list.length}…`;
+      try {
+        const n = await py.call("stats", "session_add", { text: await f.text(), name: f.name });
+        n ? added += n : again++;
+      } catch (e) { failed.push(`${f.name}: ${e.message}`); }
+    }
+    progress.textContent = "";
+    const notes = [];
+    if (failed.length) notes.push({ level: "warn", text: `${failed.length} file${failed.length > 1 ? "s were" : " was"} skipped. ` + failed.slice(0, 3).join(" ") + (failed.length > 3 ? " …" : "") });
+    if (again) notes.push({ level: "info", text: `${again} file${again > 1 ? "s were" : " was"} already loaded.` });
+    messages(msgs, notes);
+    busy = false;
+    if (added) await refreshGames(game && game.id);
+  }
+
+  // ---------------------------------------------------------------- which game, which saves
+  const gameBox = h("div.stats-game");
+  async function refreshGames(keep) {
+    games = await py.call("stats", "session_games");
+    clear.classList.toggle("hidden", !games.length);
+    if (!games.length) { game = null; gameBox.replaceChildren(); dispose(); body.replaceChildren(); return; }
+    await selectGame(games.find(g => g.id === keep) || games[0]);
+  }
+  async function selectGame(g) {
+    if (!game || game.id !== g.id) { ui.shown = null; ui.empire = null; ui.zoom = null; }
+    game = g;
+    used = new Set(g.saves.filter(x => x.used).map(x => x.index));
+    drawGame(); await rebuild();
+  }
+  function drawGame(open = false) {
+    const pickGame = games.length > 1
+      ? h("select", { "aria-label": "Game", onchange: e => selectGame(games[e.target.value]) },
+        games.map((g, i) => h("option", { value: i, selected: g === game }, `${g.label} (${g.saves.length} saves)`)))
+      : h("b", game.label);
+    const left = game.saves.length - used.size;
+    const rows = game.saves.map(x => {
+      const twin = game.saves.some(y => y !== x && y.day === x.day);
+      const why = used.has(x.index) ? (twin ? "used for this year" : "") : twin ? "another save of this year" : "not used";
+      return h("tr" + (used.has(x.index) ? "" : ".unused"),
+        h("td", h("label.check", h("input", { type: "checkbox", checked: used.has(x.index), onchange: e => {
+          if (e.target.checked) {
+            game.saves.filter(y => y.day === x.day).forEach(y => used.delete(y.index));
+            used.add(x.index);
+          } else used.delete(x.index);
+          drawGame(true); rebuild();
+        } }), String(x.day))),
+        h("td", x.date.replace("T", " ")), h("td", x.name), h("td.why", why),
+        h("td", h("button.small", { type: "button", title: "Use this save and the ones that were played before it", onclick: async () => {
+          used = new Set(await py.call("stats", "session_run", { last: x.index }));
+          drawGame(true); rebuild();
+        } }, "Use run up to here")));
+    });
+    const reset = h("button.small", { type: "button", onclick: () => selectGame(game) }, "Back to the run played last");
+    gameBox.replaceChildren(h("div.row-flex", h("span.muted", "Game"), pickGame),
+      left ? h("div.msg.info", `${left} of ${game.saves.length} saves ${left > 1 ? "are" : "is"} not used: each year can have only one save, and ` +
+        "after a reload only the run you played last counts. You can choose differently in the list of saves.") : "",
+      h("details.saves", { open }, h("summary", `Saves: ${used.size} of ${game.saves.length} used`),
+        h("div.scroll", h("table.data", h("thead", h("tr", ["Year", "Saved", "File", "", ""].map(t => h("th", t)))), h("tbody", rows))), reset));
+  }
+
+  async function rebuild() {
+    const no = ++buildNo;
+    let built;
+    try { built = await py.call("stats", "session_build", { indexes: [...used] }); }
+    catch (e) { if (no === buildNo) { dispose(); body.replaceChildren(); messages(msgs, errorItems(e)); } return; }
+    if (no !== buildNo) return;
+    data = built;
+    data.names = Object.fromEntries(data.empires.map(e => [e.id, e.name]));
+    data.styles = empireStyles(data.empires);
+    const ids = data.empires.map(e => e.id);
+    ui.shown = new Set(ui.shown ? ids.filter(id => ui.shown.has(id)) : ids);
+    if (!ids.includes(ui.empire)) ui.empire = data.player;
+    ui.metrics = ui.metrics.map((m, i) => data.metrics.some(x => x.key === m) ? m : i ? null : data.metrics[0].key);
+    render();
+  }
+
+  // ---------------------------------------------------------------- shared pieces
+  const metric = key => data.metrics.find(m => m.key === key);
+  function valuesOf(key, per, id) {
+    const row = data.series[key][id];
+    if (!per) return row;
+    return row.map((v, i) => { const n = data.series[per][id][i]; return v == null || !n ? null : v / n; });
+  }
+  const yearLine = i => h("div.tip-head", h("b", `Year ${data.days[i]}`),
+    h("span", ` saved ${data.saves[i].date.slice(0, 10)}`, i ? `, change since ${data.days[i - 1]}` : ""));
+  function tipTable(i, rows, decimals) {       // rows: [{style, name, values, strong, note}]
+    return h("table", rows.map(r => [
+      h("tr" + (r.strong ? ".strong" : ""), h("td", r.style ? swatch(r.style) : "", r.name), h("td.n", formatNumber(r.values[i], decimals)),
+        h("td.n.d", i ? formatDelta(r.values[i], r.values[i - 1], decimals) : "")),
+      r.note ? h("tr.tip-note", h("td", { colspan: 3 }, r.note)) : null]).flat().filter(Boolean));
+  }
+
+  function render() {
+    dispose(); body.replaceChildren();
+    const axis = new Axis(data.days), parts = [];
+    const reset = h("button.small", { type: "button", onclick: () => axis.reset() }, "Show all years");
+    const zoomNote = h("span.note", "Drag across a graph to zoom in, double-click to zoom out.");
+    const sync = () => {
+      reset.classList.toggle("hidden", !axis.zoomed);
+      ui.zoom = axis.zoomed ? [axis.lo, axis.hi] : null;
+    };
+    if (ui.zoom) axis.zoom(...ui.zoom);
+    axis.on(sync); sync();
+    const tab = (id, text) => h("button.seg" + (ui.tab === id ? ".on" : ""), { type: "button", onclick: () => { ui.tab = id; render(); } }, text);
+    const save = kind => async () => {
+      try {
+        const text = await py.call("stats", "session_export", { indexes: [...used], kind });
+        const name = cleanName(`imperium_stats_${data.player}_${data.days[0]}-${data.days[data.days.length - 1]}`);
+        download(`${name}.${kind}`, text, kind === "csv" ? "text/csv" : "application/json");
+      } catch (e) { messages(msgs, errorItems(e)); }
+    };
+    body.append(h("div.stats-bar", h("div.segs", tab("compare", "Compare empires"), tab("empire", "Single empire")), zoomNote, reset,
+      h("span.grow"),
+      h("button.small", { type: "button", title: "One row per save and empire, for spreadsheets", onclick: save("csv") }, "Export CSV"),
+      h("button.small", { type: "button", title: "A small file you can drop in here again, or share instead of the saves", onclick: save("json") }, "Export JSON")));
+    body.append(ui.tab === "compare" ? compareView(axis, parts) : empireView(axis, parts));
+    dispose = () => parts.forEach(p => p.destroy());
+  }
+
+  // ---------------------------------------------------------------- compare empires
+  function compareView(axis, parts) {
+    const box = h("div.compare"), chips = h("div.chips"), strip = new WarStrip(axis), stripBox = h("div.panel");
+    const charts = [];
+    const panels = h("div.compare-charts");
+    parts.push(strip);
+
+    const quick = (text, pick) => h("button.small", { type: "button", onclick: () => { ui.shown = new Set(pick()); update(); } }, text);
+    function drawChips() {
+      chips.replaceChildren(
+        quick("All", () => data.empires.map(e => e.id)),
+        quick("Top 5 + me", () => {
+          const last = id => { const v = valuesOf(ui.metrics[0], ui.per[0], id); return v[v.length - 1] ?? -Infinity; };
+          return [data.player, ...data.empires.map(e => e.id).sort((a, b) => last(b) - last(a)).slice(0, 5)];
+        }),
+        quick("Only met", () => [data.player, ...data.met]), quick("Only me", () => [data.player]),
+        ...data.empires.map(e => h("button.chip" + (ui.shown.has(e.id) ? ".on" : ""), { type: "button", "aria-pressed": String(ui.shown.has(e.id)),
+          onclick: () => { ui.shown.has(e.id) ? ui.shown.delete(e.id) : ui.shown.add(e.id); update(); } },
+          swatch(data.styles[e.id]), e.name + (e.alive ? "" : " ✕"))));
+    }
+
+    function chartPanel(slot) {
+      const chart = new Chart(axis, { height: slot ? 280 : 400, label: "Graph of the empires over time" });
+      parts.push(chart);
+      const groups = [...new Set(data.metrics.map(m => m.group))];
+      const select = h("select", { "aria-label": "What to show", onchange: e => { ui.metrics[slot] = e.target.value; update(); } },
+        groups.map(g => h("optgroup", { label: g }, data.metrics.filter(m => m.group === g).map(m =>
+          h("option", { value: m.key, selected: m.key === ui.metrics[slot] }, m.label)))));
+      const per = h("select", { "aria-label": "Divide by", onchange: e => { ui.per[slot] = e.target.value; update(); } },
+        PER.map(([v, t]) => h("option", { value: v, selected: v === ui.per[slot] }, t)));
+      const help = h("span.note");
+      const table = h("div.scroll.hidden");
+      const second = slot
+        ? h("button.small", { type: "button", onclick: () => { ui.metrics[1] = null; render(); } }, "Remove")
+        : ui.metrics[1] ? "" : h("button.small", { type: "button", onclick: () => { ui.metrics[1] = ui.metrics[0] === "power" ? "colonies" : "power"; render(); } }, "Add a second graph");
+      const asTable = slot ? "" : h("button.small", { type: "button", onclick: () => { ui.table = !ui.table; update(); } }, "Table");
+      panels.append(h("div.panel", h("div.row-flex", select, per, help, h("span.grow"), asTable, second), chart.el, table));
+      charts.push(() => {
+        const m = metric(ui.metrics[slot]), economy = m.group === "Economy";
+        per.classList.toggle("hidden", !economy);
+        const by = economy ? ui.per[slot] : "", decimals = by ? 2 : m.decimals;
+        help.textContent = m.help;
+        const list = data.empires.filter(e => ui.shown.has(e.id)).map(e => ({ id: e.id, name: e.name, ...data.styles[e.id],
+          width: e.id === data.player ? 3.5 : 1.8, values: valuesOf(m.key, by, e.id) }))
+          .filter(x => x.values.some(v => v != null))
+          .sort((a, b) => (a.id === data.player) - (b.id === data.player));         // mine on top
+        chart.set({ kind: "line", labels: true, step: decimals ? 0 : 1, series: list, tooltip: (i, near) => [yearLine(i),
+          tipTable(i, list.filter(x => x.values[i] != null).sort((a, b) => b.values[i] - a.values[i]).map(x => ({
+            style: x, name: x.name, values: x.values, strong: x.id === near || (near == null && x.id === data.player),
+            note: ["colonies", "systems"].includes(m.key) && (x.id === near || list.length <= 5) ? data.notes[x.id][i] : "" })), decimals)] });
+        if (slot) return;
+        table.classList.toggle("hidden", !ui.table);
+        if (ui.table) {
+          const cols = [...list].reverse();
+          table.replaceChildren(h("table.data", h("thead", h("tr", h("th", "Year"), cols.map(x => h("th.n", x.name)))),
+            h("tbody", data.days.map((d, i) => h("tr", h("td", String(d)), cols.map(x => h("td.n", formatNumber(x.values[i], decimals))))))));
+        }
+      });
+    }
+
+    function update() {
+      drawChips();
+      charts.forEach(f => f());
+      strip.set({ styles: data.styles, names: data.names,
+        wars: data.wars.filter(w => ui.shown.has(w.a) || ui.shown.has(w.b)).map(w => ({ ...w, tip: () => warTip(w) })),
+        events: data.events.filter(e => !e.empires.length || e.empires.some(x => ui.shown.has(x))) });
+    }
+    chartPanel(0);
+    if (ui.metrics[1]) chartPanel(1);
+    stripBox.append(strip.el, h("p.hint", "Wars of the shown empires: top stripe is who declared it, bottom stripe is the target. " +
+      "Events: ◆ Senate formed, ⚑ capital taken, ✕ empire gone, ♛ Imperium declared, ★ victory, ● several."));
+    box.append(chips, panels, stripBox);
+    update();
+    return box;
+  }
+  function warTip(w) {
+    const n = data.names;
+    return [h("div.tip-head", h("b", `${n[w.a]} → ${n[w.b]}`)),
+      h("div", w.by ? `Declared by ${n[w.by]} in ${w.start}` : `Started in ${w.start}`, w.open ? ", still going on" : `, over by ${w.end}`),
+      h("div", `Kills: ${n[w.a]} ${w.kills[0]}, ${n[w.b]} ${w.kills[1]}`)];
+  }
+
+  // ---------------------------------------------------------------- one empire
+  function empireView(axis, parts) {
+    const id = ui.empire, d = data.detail[id], S = key => data.series[key][id], grid = h("div.empire-grid");
+    const select = h("select", { "aria-label": "Empire", onchange: e => { ui.empire = e.target.value; render(); } },
+      data.empires.map(e => h("option", { value: e.id, selected: e.id === id }, e.name + (e.alive ? "" : " (gone)"))));
+    const some = row => row.some(v => v);
+    const colored = list => list.map(([name, values, extra], k) => ({ id: name, name, values, color: PALETTE[k % PALETTE.length], ...extra }));
+
+    const grouped = key => data.groups[key].map((name, k) => ({ id: name, name, values: d[key][name] || [], color: PALETTE[k] }));
+
+    function card(title, kind, list, { decimals = 0, note = "", labels = false, tools = "", total = false, height } = {}) {
+      list = list.filter(x => x.values.some(v => v != null));
+      const panel = h("div.panel", h("div.row-flex", h("h3", title), h("span.grow"), tools), note ? h("p.hint", note) : "");
+      grid.append(panel);
+      if (!list.some(x => some(x.values))) { panel.append(h("p.hint", "Nothing in these saves.")); return; }
+      const chart = new Chart(axis, { height: height || 230, label: `${title}, ${data.names[id]}` });
+      parts.push(chart); panel.append(chart.el);
+      chart.set({ kind, labels, series: list, step: decimals ? 0 : 1, tooltip: (i, near) => {
+        const rows = (kind === "line" ? [...list].sort((a, b) => (b.values[i] ?? -1e9) - (a.values[i] ?? -1e9)) : [...list].reverse())
+          .filter(x => x.values[i] != null).map(x => ({ style: x, name: x.name, values: x.values, strong: x.id === near }));
+        if (total) rows.push({ name: "Total", strong: true, values: data.days.map((_, j) => list.reduce((t, x) => t + (x.values[j] || 0), 0)) });
+        return [yearLine(i), tipTable(i, rows, decimals)];
+      } });
+    }
+
+    card("Pops", "stack", colored([["Working", S("working")], ["Idle", S("idle")], ["Ship crews", d.crew], ["Carried as cargo", d.cargo]]), { total: true });
+    card("Colonies and systems", "line", colored([["Colonies", S("colonies")], ["Systems", S("systems")]]));
+    card("Output per year", "line", colored([["Industry", S("industry")], ["Research", S("research")], ["Prosperity", S("prosperity")]]), { decimals: 1 });
+    card("Research", "line", colored([["Value of known techs", S("tech_value")], ["Research made (estimate)", S("research_made"), { dash: "7 4" }]]),
+      { note: "Known techs above research made: discounts from treaties and discoveries, or gaps between saves." });
+    card("Influence per year", "line", colored([["Income", S("ip_income")], ["Capacity", S("ip_capacity")], ["Spent", S("ip_spent")]]),
+      { note: "Income above the capacity is lost. Income and capacity are calculated; war reparations are missing." });
+    card("IP by action", "stack", grouped("spend"), { decimals: 1, total: true,
+      note: id === data.player ? "Your unspent espionage IP counts as counter-espionage." : "" });
+    card("Ships by size", "stack", colored(["tiny", "small", "medium", "large", "giant"].map(z => [z[0].toUpperCase() + z.slice(1), S("ships_" + z)])), { total: true });
+    card("Fleet power", "line", colored([["Fleet power", S("power")]]));
+    const gone = S("ships_gone"), war = S("warships_gone");
+    card("Ships gained and gone between saves", "bars", colored([["Gained", S("ships_built")], ["Warships gone", war.map(v => v == null ? null : -v)],
+      ["Other ships gone", gone.map((v, i) => v == null ? null : war[i] - v)]]), { note: "Gone: destroyed, scrapped or used up, for example to found a colony." });
+    card("Veterancy (XP)", "line", colored([["Best ship", S("xp_best")], ["Average warship", S("xp")]]), { decimals: 1, note: "Ranks: Green 25, Regular 60, Veteran 130, Elite 300." });
+    card("Buildings", "stack", grouped("buildings"), { total: true, note: "Building tiles: a large building covers several. Orbitals count as one." });
+
+    const relations = other => ui.othersView ? d.relations[other] : data.detail[other].relations[id];
+    const flip = h("button.small", { type: "button", onclick: () => { ui.othersView = !ui.othersView; render(); } }, "Turn around");
+    card(ui.othersView ? `How others see ${data.names[id]}` : `How ${data.names[id]} sees others`, "line",
+      data.empires.filter(e => e.id !== id && relations(e.id)).map(e => ({ id: e.id, name: e.name, ...data.styles[e.id], values: relations(e.id) })),
+      { labels: true, tools: flip, height: 300, note: "Warmth, from −100 to 100. From 20 up treaties pay more, from −20 down less." });
+
+    const cols = (...t) => h("thead", h("tr", t.map(([x, n]) => h("th" + (n ? ".n" : ""), x))));
+    const first = data.days[0], last = data.days[data.days.length - 1];
+    grid.append(
+      h("div.panel", h("h3", "Technologies in order"), h("div.scroll", h("table.data", cols(["Known by year"], ["Technology"], ["Research cost", 1]),
+        h("tbody", d.techs.map(t => h("tr", h("td", t.after == null ? `${t.by} or before` : `${t.after} to ${t.by}`), h("td", t.name), h("td.n", formatNumber(t.cost)))))))),
+      h("div.panel", h("h3", "Wars"), h("div.scroll", h("table.data", cols(["Years"], ["Against"], ["Declared by"], ["Kills", 1], ["Losses", 1]),
+        h("tbody", data.wars.filter(w => w.a === id || w.b === id).map(w => { const k = w.a === id ? 0 : 1; return h("tr",
+          h("td", `${w.start} to ${w.open ? "now" : w.end}`), h("td", data.names[k ? w.a : w.b]), h("td", w.by ? data.names[w.by] : ""),
+          h("td.n", String(w.kills[k])), h("td.n", String(w.kills[1 - k]))); }))))),
+      h("div.panel", h("h3", "Building types"), h("div.scroll", h("table.data", cols(["Building"], ["Kind"], [`Tiles in ${first}`, 1], [`Tiles in ${last}`, 1]),
+        h("tbody", d.types.map(t => h("tr", h("td", t.name), h("td", t.group), h("td.n", String(t.counts[0])), h("td.n", String(t.counts[t.counts.length - 1])))))))));
+    return h("div", h("div.row-flex.empire-pick", h("span.muted", "Empire"), swatch(data.styles[id]), select), grid);
+  }
+
+  loader.append(h("div.msg.warn", { html: "<b>Spoilers:</b> this shows what every empire does, including the ones you haven't met or spied on." }), drop, msgs, gameBox);
+  root.append(loader, body);
+}

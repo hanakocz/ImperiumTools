@@ -76,6 +76,28 @@ Workshop mods in `<Imperium>/mods/workshop/<workshop number>/<mod id>.json`. Sav
 combines data; it can't tell whether the mods' balance fits together (for example, one mod
 rescaling weapon damage won't rescale another mod's new weapons).
 
+### Statistics
+
+Compares how the empires of a game grow, from a series of its saves. The more saves, the finer the
+graphs; the save archiver below collects them while you play.
+
+**Spoilers:** it shows what every empire does, including the ones you haven't met.
+
+- **Compare empires:** one metric for all empires over the years, with an optional second graph.
+  Territory, pops (working, idle, on ships), industry, research, prosperity, technologies, influence
+  points, fleets, veterancy and Senate support. Wars and big events are shown below. Drag to zoom, hover
+  for values and the change since the save before.
+- **Single empire:** pops, output, influence spending, ships, buildings, relations, the order of its
+  technologies and its wars.
+- Saves are sorted into games. If you reloaded an older save, the run you played last is used; you can
+  choose other saves in the list.
+- Every point is a real save, the lines only connect them.
+- Export as CSV for spreadsheets, or as a small JSON file that loads here again.
+
+Saves don't store everything, so some numbers are calculated: working and idle pops (from the buildings),
+IP income and capacity (from treaties and embassies, without war reparations), fleet power (the game's
+combat power formula) and research made (added up between saves).
+
 ### Save archiver
 
 The game keeps only the last 3 autosaves. This Windows script runs next to the game and copies
@@ -123,6 +145,7 @@ python cli.py mod-update <save.json> --mod <mod.json> [--rules <game_rules.json>
 python cli.py mod-update <save.json> --game-dir "<Imperium install folder>"
 python cli.py rules-merge advancedstart bigger_galaxies --game-dir "<Imperium install folder>" [--name "My Mix"]
 python cli.py rules-merge <mod1.json> <mod2.json> ... --rules <game_rules.json> [-o merged.json]
+python cli.py stats <saves or folders> ... [-o stats.json] [--csv stats.csv]
 python cli.py galaxy --help
 ```
 
@@ -138,6 +161,8 @@ imperium_tools/      Python package: the tools themselves (used by the CLI and t
   galaxy.py          galaxy reshaper: OPTIONS table, inspect(), run()
   mod_update.py      mod updater: inspect(), run()
   rules_merge.py     ruleset merger: inspect(), run()
+  stats.py           statistics: extract() one save, build() the series
+  gamedata.py        a few standard game numbers that saves don't contain
   web.py             JSON bridge the web page calls
 cli.py               command line front end
 index.html, css/     the web page
@@ -145,6 +170,7 @@ js/app.js            tabs (one per tool, addressed by #hash)
 js/py-worker.js      runs the Python package in Pyodide in a web worker
 js/tools/*.js        one module per tool tab
 js/viewer.js         3D galaxy map
+js/chart.js          line, area and bar charts, war strip
 archiver/            the save archiver (PowerShell script and its starter)
 ```
 
