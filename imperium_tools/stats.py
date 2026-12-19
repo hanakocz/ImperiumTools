@@ -90,10 +90,10 @@ BUILDING_GROUPS = {
     "Industry": ["factory", "mega_factory", "hyper_plant", "deep_core_mine", "asteroid_extractor", "data_cluster"],
     "Research": ["laboratory", "research_center", "research_dome", "internet"],
     "Prosperity": ["hydro_garden", "grand_garden", "fertilizer"],
-    "Colony base and mixed": ["colony_base", "mega_city", "imperial_dome", "artifact_conservatory"],
-    "Housing and growth": ["habitat", "outpost", "cloning_center", "green_bomb"],
+    "Mixed": ["colony_base", "mega_city", "imperial_dome", "artifact_conservatory"],
+    "Housing": ["habitat", "outpost", "cloning_center", "green_bomb"],
     "Diplomacy": ["trade_council", "research_exchange", "industrial_corp"],     # and *_embassy
-    "Defence and orbitals": ["defense_tower", "mega_tower", "garrison"],         # and *_orbital
+    "Military": ["defense_tower", "mega_tower", "garrison"],         # and *_orbital
 }
 OTHER = "Other"
 EMPIRE_NAMES = {"agravor": "AgraVor", "nxari": "NXari"}
@@ -420,7 +420,7 @@ def building_group(ident):
     if ident.endswith("_embassy"):
         return "Diplomacy"
     if "_orbital" in ident:
-        return "Defence and orbitals"
+        return "Military"
     return group_of(ident, BUILDING_GROUPS)
 
 

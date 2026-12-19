@@ -316,7 +316,7 @@ export async function mount(root) {
         ui.typeYears[k] = data.days[e.target.value]; drawTypes(); types.querySelectorAll("select")[k].focus();
       } }, data.days.map((day, i) => h("option", { value: i, selected: i === at[k] }, String(day))));
       const rows = d.types.filter(t => at.some(i => t.counts[i])).sort((a, b) => b.counts[at[1]] - a.counts[at[1]]);
-      types.replaceChildren(h("table.data", cols(["Building"], ["Kind"], [["Tiles in ", year(0)], 1], [["Tiles in ", year(1)], 1]),
+      types.replaceChildren(h("table.data", cols(["Building"], ["Kind"], [year(0), 1], [year(1), 1]),
         h("tbody", rows.map(t => h("tr", h("td", t.name), h("td", t.group), ...at.map(i => h("td.n", String(t.counts[i]))))))));
     }
     drawTypes();
@@ -327,7 +327,7 @@ export async function mount(root) {
         h("tbody", data.wars.filter(w => w.a === id || w.b === id).map(w => { const k = w.a === id ? 0 : 1; return h("tr",
           h("td", `${w.start} to ${w.open ? "now" : w.end}`), h("td", data.names[k ? w.a : w.b]), h("td", w.by ? data.names[w.by] : ""),
           h("td.n", String(w.kills[k])), h("td.n", String(w.kills[1 - k]))); }))))),
-      h("div.panel", h("h3", "Building types"), types));
+      h("div.panel", h("h3", "Building types"), h("p.hint", "Building tiles in two years of your choice."), types));
     return h("div", h("div.row-flex.empire-pick", h("span.muted", "Empire"), swatch(data.styles[id]), select), grid);
   }
 
