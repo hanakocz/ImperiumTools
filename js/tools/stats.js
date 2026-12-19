@@ -9,7 +9,7 @@ const PER_GROUPS = ["Economy", "Orbital defence"];   // where dividing makes sen
 export async function mount(root) {
   const loader = h("div.stats-load"), msgs = h("div.msgs"), body = h("div.stats-body");
   let games = [], game = null, used = new Set(), data = null, busy = false, dispose = () => {}, buildNo = 0;
-  const ui = { tab: "compare", metrics: ["colonies", null], per: ["", ""], shown: null, empire: null, zoom: null, table: false, othersView: true };
+  const ui = { tab: "compare", metrics: ["colonies", null], per: ["", ""], shown: null, empire: null, zoom: null, table: false, othersView: true, typeYears: [null, null] };
 
   // ---------------------------------------------------------------- loading files
   const files = h("input", { type: "file", accept: ".json,application/json", multiple: true, hidden: true });
@@ -76,7 +76,7 @@ export async function mount(root) {
     await selectGame(games.find(g => g.id === keep) || games[0]);
   }
   async function selectGame(g) {
-    if (!game || game.id !== g.id) { ui.shown = null; ui.empire = null; ui.zoom = null; }
+    if (!game || game.id !== g.id) { ui.shown = null; ui.empire = null; ui.zoom = null; ui.typeYears = [null, null]; }
     game = g;
     used = new Set(g.saves.filter(x => x.used).map(x => x.index));
     drawGame(); await rebuild();
@@ -307,7 +307,19 @@ export async function mount(root) {
       { labels: true, tools: flip, height: 300, note: "Warmth, from −100 to 100. From 20 up treaties pay more, from −20 down less." });
 
     const cols = (...t) => h("thead", h("tr", t.map(([x, n]) => h("th" + (n ? ".n" : ""), x))));
-    const first = data.days[0], last = data.days[data.days.length - 1];
+
+    // building types in two years to choose; null: the first and the last save
+    const types = h("div.scroll");
+    function drawTypes() {
+      const at = ui.typeYears.map((day, k) => { const i = data.days.indexOf(day); return i >= 0 ? i : k ? data.days.length - 1 : 0; });
+      const year = k => h("select", { "aria-label": k ? "Second year" : "First year", onchange: e => {
+        ui.typeYears[k] = data.days[e.target.value]; drawTypes(); types.querySelectorAll("select")[k].focus();
+      } }, data.days.map((day, i) => h("option", { value: i, selected: i === at[k] }, String(day))));
+      const rows = d.types.filter(t => at.some(i => t.counts[i])).sort((a, b) => b.counts[at[1]] - a.counts[at[1]]);
+      types.replaceChildren(h("table.data", cols(["Building"], ["Kind"], [["Tiles in ", year(0)], 1], [["Tiles in ", year(1)], 1]),
+        h("tbody", rows.map(t => h("tr", h("td", t.name), h("td", t.group), ...at.map(i => h("td.n", String(t.counts[i]))))))));
+    }
+    drawTypes();
     grid.append(
       h("div.panel", h("h3", "Technologies in order"), h("div.scroll", h("table.data", cols(["Known by year"], ["Technology"], ["Research cost", 1]),
         h("tbody", d.techs.map(t => h("tr", h("td", t.after == null ? `${t.by} or before` : `${t.after} to ${t.by}`), h("td", t.name), h("td.n", formatNumber(t.cost)))))))),
@@ -315,8 +327,7 @@ export async function mount(root) {
         h("tbody", data.wars.filter(w => w.a === id || w.b === id).map(w => { const k = w.a === id ? 0 : 1; return h("tr",
           h("td", `${w.start} to ${w.open ? "now" : w.end}`), h("td", data.names[k ? w.a : w.b]), h("td", w.by ? data.names[w.by] : ""),
           h("td.n", String(w.kills[k])), h("td.n", String(w.kills[1 - k]))); }))))),
-      h("div.panel", h("h3", "Building types"), h("div.scroll", h("table.data", cols(["Building"], ["Kind"], [`Tiles in ${first}`, 1], [`Tiles in ${last}`, 1]),
-        h("tbody", d.types.map(t => h("tr", h("td", t.name), h("td", t.group), h("td.n", String(t.counts[0])), h("td.n", String(t.counts[t.counts.length - 1])))))))));
+      h("div.panel", h("h3", "Building types"), types));
     return h("div", h("div.row-flex.empire-pick", h("span.muted", "Empire"), swatch(data.styles[id]), select), grid);
   }
 
