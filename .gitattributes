@@ -2,3 +2,6 @@
 *.png binary
 *.jpg binary
 *.ico binary
+# downloaded as they are: Windows needs the CRLF line endings
+*.cmd -text
+*.ps1 -text

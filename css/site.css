@@ -121,3 +121,13 @@ label.check { display: inline-flex; align-items: center; gap: 4px; cursor: point
 .mod-list .btns button { padding: 2px 7px; font-size: 12.5px; min-width: 28px; }
 .list-note { color: var(--dim); font-size: 12px; margin: -2px 0 0; }
 .list-note:empty { display: none; }
+
+/* save archiver: setup steps */
+.tool-guide { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 18px; }
+.steps input { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; }
+.actions-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+a.button { background: #1b5566; color: #fff; border: 1px solid #2d7b90; border-radius: 6px; padding: 6px 12px;
+  font-weight: 600; text-decoration: none; }
+a.button:hover { background: #22697e; }
+.copy-line { padding: 6px 8px; overflow-wrap: anywhere; user-select: all; }

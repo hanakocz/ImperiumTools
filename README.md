@@ -76,6 +76,32 @@ Workshop mods in `<Imperium>/mods/workshop/<workshop number>/<mod id>.json`. Sav
 combines data; it can't tell whether the mods' balance fits together (for example, one mod
 rescaling weapon damage won't rescale another mod's new weapons).
 
+### Save archiver
+
+The game keeps only the last 3 autosaves. This Windows script runs next to the game and copies
+every autosave and manual save into a folder per game, so you keep the whole history:
+
+```
+%APPDATA%\Godot\app_userdata\Imperium\savearchive\2026-12-08 solarin epic\day_0480_auto.json
+```
+
+1. Download [ImperiumSaveArchiver.cmd](archiver/ImperiumSaveArchiver.cmd) and
+   [ImperiumSaveArchiver.ps1](archiver/ImperiumSaveArchiver.ps1) into the same folder.
+2. In Steam, right-click Imperium > Properties > General > Launch Options, and enter
+   `"C:\path\to\ImperiumSaveArchiver.cmd" %command%`. Or skip this step and double-click the `.cmd`
+   before you play.
+
+It runs in a minimised window, starts with the game and closes with it.
+
+- It only reads the saves. It never changes, moves or deletes one, never overwrites an archived
+  file, doesn't use the internet and needs no admin rights. It is one short script you can read.
+- Copies are exact. To play one again, copy it back into the `saves` folder.
+- Games are recognised by their star positions, so you can rename the folders. Keep the
+  `archive-info.json` inside them.
+- If you reload an older save, both versions of the same day are kept.
+- The archive grows: a long game on a big map can take several hundred MB. Delete what you don't
+  need. A save that is still in the `saves` folder is copied again the next time.
+
 ## Where the saves are
 
 ```
@@ -119,6 +145,7 @@ js/app.js            tabs (one per tool, addressed by #hash)
 js/py-worker.js      runs the Python package in Pyodide in a web worker
 js/tools/*.js        one module per tool tab
 js/viewer.js         3D galaxy map
+archiver/            the save archiver (PowerShell script and its starter)
 ```
 
 Each tool is a pure function: save text and options go in, and save text and a report come
