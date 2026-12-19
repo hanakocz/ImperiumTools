@@ -93,6 +93,10 @@ graphs; the save archiver below collects them while you play.
   choose other saves in the list.
 - Every point is a real save, the lines only connect them.
 - Export as CSV for spreadsheets, or as a small JSON file that loads here again.
+- Share a game by link: press **Export to share**, upload the file to a public place such as a
+  [gist](https://gist.github.com), and add its address to the page:
+  `https://hanakocz.github.io/ImperiumTools/#stats?from=https://gist.github.com/<you>/<id>`. The **Open**
+  box does that for you. The site has to let other pages read its files; gists and GitHub do.
 
 Saves don't store everything, so some numbers are calculated: working and idle pops (from the buildings),
 IP income and capacity (from treaties and embassies, without war reparations), fleet power (the game's

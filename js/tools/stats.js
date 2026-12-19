@@ -6,6 +6,21 @@ import { Axis, Chart, WarStrip, PALETTE, empireStyles, swatch, formatNumber, for
 const PER = [["", "whole empire"], ["colonies", "per colony"], ["pops", "per pop"]];
 const PER_GROUPS = ["Economy", "Orbital defence"];   // where dividing makes sense
 
+const LINK = "#stats?from=";      // the page address of statistics that are read from the web
+
+/** The address to download for a link somebody pasted: gist and GitHub pages lead to the file they show. */
+export function fileUrl(link) {
+  let url;
+  try { url = new URL(link); } catch { throw new Error("That is not a complete link. It should start with https://"); }
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("The link has to start with https://");
+  const path = url.pathname.replace(/\/+$/, "");
+  const gist = url.hostname === "gist.github.com" && path.match(/^\/([^/]+)\/([0-9a-f]+)/);
+  if (gist) return `https://gist.githubusercontent.com/${gist[1]}/${gist[2]}/raw`;
+  const repo = url.hostname === "github.com" && path.match(/^\/([^/]+\/[^/]+)\/(?:blob|raw)\/(.+)/);
+  if (repo) return `https://raw.githubusercontent.com/${repo[1]}/${repo[2]}`;
+  return url.href;
+}
+
 export async function mount(root) {
   const loader = h("div.stats-load"), msgs = h("div.msgs"), body = h("div.stats-body");
   let games = [], game = null, used = new Set(), data = null, busy = false, dispose = () => {}, buildNo = 0;
@@ -18,6 +33,8 @@ export async function mount(root) {
   const clear = h("button.hidden", { type: "button", onclick: async () => {
     if (busy) return;
     await py.call("stats", "session_clear");
+    opened = null; shared.replaceChildren();
+    if (location.hash.startsWith(LINK)) history.replaceState(null, "", "#stats");
     messages(msgs, []); await refreshGames(null);
   } }, "Remove all saves");
   const drop = h("div.drop", h("span.drop-title", "Drop saves or whole folders here"),
@@ -26,6 +43,49 @@ export async function mount(root) {
       h("button", { type: "button", onclick: () => folder.click() }, "Choose a folder"), clear, progress),
     h("span.drop-hint", { html: `The more saves of a game, the finer the graphs. The <a href="#archiver">save archiver</a> collects them ` +
       `while you play. Saves are in <code>${SAVES_PATH}</code>, the archive in <code>savearchive</code> next to it.` }), files, folder);
+
+  // ---------------------------------------------------------------- statistics from a link
+  let opened = null;
+  const shared = h("div.row-flex");
+  const linkBox = h("input.grow", { type: "url", placeholder: "https://gist.github.com/…", "aria-label": "Link to an exported file" });
+  const linkForm = h("form.row-flex.stats-link", { onsubmit: e => {
+    e.preventDefault();
+    const link = linkBox.value.trim();
+    if (!link || busy) return;
+    const hash = LINK + encodeURIComponent(link);
+    opened = null;                                          // the same link again: try again
+    if (location.hash === hash) openLink(); else location.hash = hash;      // the second one calls openLink
+  } }, h("span.muted", "Or open a link"), linkBox, h("button", { type: "submit" }, "Open"));
+  async function openLink() {
+    if (!location.hash.startsWith(LINK) || busy) return;
+    let link = location.hash.slice(LINK.length);
+    try { link = decodeURIComponent(link); } catch { /* typed by hand */ }
+    if (link === opened) return;
+    opened = link; linkBox.value = link; shared.replaceChildren(); messages(msgs, []);
+    let text;
+    busy = true; progress.textContent = "Downloading…";
+    try {
+      const url = fileUrl(link);
+      const answer = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" }).catch(() => {
+        throw new Error("The file could not be downloaded. Either the link is wrong, or that site doesn't let other pages read its files. A gist (gist.github.com) works.");
+      });
+      if (!answer.ok) throw new Error(`The file could not be downloaded: the site answered ${answer.status}${answer.status === 404 ? " (not found)" : ""}.`);
+      text = await answer.text();
+    } catch (e) { messages(msgs, [{ level: "error", text: e.message }]); return; }
+    finally { busy = false; progress.textContent = ""; }
+    const before = new Map(games.map(g => [g.id, g.saves.length]));
+    if (!await load([{ name: "linked file.json", text: async () => text }])) return;
+    const fresh = games.find(g => g.saves.length > (before.get(g.id) || 0));
+    if (fresh && fresh !== game) await selectGame(fresh);
+    const copy = h("button.small", { type: "button", onclick: async () => {
+      try { await navigator.clipboard.writeText(location.href.split("#")[0] + LINK + encodeURIComponent(link)); copy.textContent = "Copied"; }
+      catch { copy.textContent = "Copy it from the address bar"; }
+      setTimeout(() => { copy.textContent = "Copy link to these graphs"; }, 2000);
+    } }, "Copy link to these graphs");
+    shared.replaceChildren(h("span.note", "Opened from ", h("a", { href: new URL(link).href, target: "_blank", rel: "noreferrer" }, new URL(link).hostname), "."), copy);
+  }
+  addEventListener("hashchange", openLink);
+
   for (const input of [files, folder]) input.addEventListener("change", () => { const f = [...input.files]; input.value = ""; load(f); });
   drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -65,6 +125,7 @@ export async function mount(root) {
     messages(msgs, notes);
     busy = false;
     if (added) await refreshGames(game && game.id);
+    return !failed.length;
   }
 
   // ---------------------------------------------------------------- which game, which saves
@@ -166,7 +227,7 @@ export async function mount(root) {
     body.append(h("div.stats-bar", h("div.segs", tab("compare", "Compare empires"), tab("empire", "Single empire")), zoomNote, reset,
       h("span.grow"),
       h("button.small", { type: "button", title: "One row per save and empire, for spreadsheets", onclick: save("csv") }, "Export CSV"),
-      h("button.small", { type: "button", title: "One small file with all graphs of this game. Others can drop it in here, no saves needed.", onclick: save("json") }, "Export to share")));
+      h("button.small", { type: "button", title: "One small file with all graphs of this game. Others can drop it in here, or you upload it and share a link.", onclick: save("json") }, "Export to share")));
     body.append(ui.tab === "compare" ? compareView(axis, parts) : empireView(axis, parts));
     dispose = () => parts.forEach(p => p.destroy());
   }
@@ -331,6 +392,10 @@ export async function mount(root) {
     return h("div", h("div.row-flex.empire-pick", h("span.muted", "Empire"), swatch(data.styles[id]), select), grid);
   }
 
-  loader.append(h("div.msg.warn", { html: "<b>Spoilers:</b> this shows what every empire does, including the ones you haven't met or spied on." }), drop, msgs, gameBox);
+  loader.append(h("div.msg.warn", { html: "<b>Spoilers:</b> this shows what every empire does, including the ones you haven't met or spied on." }), drop, linkForm,
+    h("p.hint", { html: "To share a game: press <b>Export to share</b>, upload the file to a public place such as " +
+      `<a href="https://gist.github.com" target="_blank" rel="noreferrer">gist.github.com</a> and open its link here. You get a link to the graphs.` }),
+    shared, msgs, gameBox);
   root.append(loader, body);
+  openLink();
 }

@@ -25,7 +25,7 @@ for (const t of TOOLS)
   nav.append(h("a.tab", { href: "#" + t.id, "data-id": t.id }, t.title));
 
 async function show() {
-  const id = location.hash.slice(1);
+  const id = location.hash.slice(1).split("?")[0];       // a tool may keep its own options after a "?"
   const tool = TOOLS.find(t => t.id === id) || TOOLS[0];
   nav.querySelectorAll(".tab").forEach(a => a.classList.toggle("active", a.dataset.id === tool.id));
   for (const [k, el] of mounted) el.hidden = k !== tool.id;
