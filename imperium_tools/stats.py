@@ -17,10 +17,9 @@ import hashlib, json, math
 from collections import Counter
 
 from .gamedata import BUILDING_NAMES, COMPONENTS, HULLS, ORBITALS, POP_COST
-from .savefmt import ToolError, load_json, load_save
+from . import stats_file
+from .savefmt import ToolError, load_save
 
-FORMAT = "imperium-stats"
-FORMAT_VERSION = 1
 NOBODY = "wardens"          # the neutral guardians, not an empire
 
 RANKS = "Ranks: Green 25, Regular 60, Veteran 130, Elite 300."
@@ -261,13 +260,14 @@ def influence(empire, save, rules):
     return income, capacity
 
 
-def extract(text, name=""):
-    """Read one save, or a file exported by this tool. Returns a list of points."""
-    if f'"{FORMAT}"' in text[:200]:
-        data = load_json(text, "statistics file")
-        if data.get("version") != FORMAT_VERSION or not isinstance(data.get("points"), list):
-            raise ToolError(f"{name} was exported by a different version of this tool.")
-        return data["points"]
+def extract(text, name="", linked=False):
+    """Read one save, or a file exported by this tool. Returns a list of points.
+
+    linked: the file comes from a link, so only an exported file is accepted, because those are checked."""
+    if stats_file.is_packed(text):
+        return stats_file.unpack(text, name)
+    if linked:
+        raise ToolError("The link doesn't lead to a file made with \"Export to share\".")
     save, _ = load_save(text)
     if "species_states" not in save or "colonies" not in save:
         raise ToolError(f"{name or 'This file'} is not a complete Imperium save.")
@@ -357,6 +357,8 @@ def extract(text, name=""):
                              kills=[num(mine.get("kills")), num(theirs.get("kills"))]))
 
     senate = save.get("senate") or {}
+    split = senate.get("civil_war") or {}
+    won = save.get("victory_record") or {}
     return [dict(
         game=galaxy_id(systems), name=name, day=num(save.get("current_day")), date=save.get("save_date") or "",
         auto=str(save.get("save_slot") or "").startswith("autosave"), player=player, met=sorted(met),
@@ -367,8 +369,10 @@ def extract(text, name=""):
         empires=empires, colonies=colonies, ships=ships, wars=wars,
         system_of={p: planets[p]["system_id"] for p in colonies if p in planets},
         senate=dict(formed=num(senate.get("formed_day")), votes=senate.get("votes") or {},
-                    candidates=senate.get("candidates") or [], imperium=senate.get("imperium_declared") or ""),
-        victory=save.get("victory_record") or {})]
+                    candidates=senate.get("candidates") or [], imperium=senate.get("imperium_declared") or "",
+                    against=sorted(split.get("against") or []), since=num(split.get("since")),
+                    resolved=str(senate.get("resolved") or "")),
+        victory={k: won[k] for k in ("winner", "condition", "day") if k in won})]
 
 
 # ---------------------------------------------------------------- choosing saves
@@ -424,7 +428,7 @@ def building_group(ident):
     return group_of(ident, BUILDING_GROUPS)
 
 
-def colony_changes(before, after):
+def colony_changes(before, after, submitted=()):
     """What happened to each empire's colonies between two saves: {empire: text}"""
     tally = {}
     for pid in set(before) | set(after):
@@ -432,9 +436,9 @@ def colony_changes(before, after):
         if old == new:
             continue
         if new:
-            tally.setdefault(new, Counter())[("taken from " + empire_name(old)) if old else "founded"] += 1
+            tally.setdefault(new, Counter())[(("handed over by " if old in submitted else "taken from ") + empire_name(old)) if old else "founded"] += 1
         if old:
-            tally.setdefault(old, Counter())[("lost to " + empire_name(new)) if new else "gone"] += 1
+            tally.setdefault(old, Counter())[(("handed over to " if old in submitted else "lost to ") + empire_name(new)) if new else "gone"] += 1
     return {e: ", ".join(f"{n} {what}" for what, n in sorted(c.items(), key=lambda x: (-x[1], x[0])))
             for e, c in tally.items()}
 
@@ -452,6 +456,7 @@ def build(points):
     last = points[-1]
     ids = sorted({e for p in points for e in p["empires"]}, key=lambda e: (e != last["player"], empire_name(e)))
     n = len(points)
+    throne = imperium_of(points)
     series = {m: {e: [None] * n for e in ids} for m in METRICS}
     notes = {e: [""] * n for e in ids}
     detail = {e: dict(crew=[None] * n, cargo=[None] * n, spend={}, buildings={}, types={}, batteries={}, shields={}, relations={}) for e in ids}
@@ -473,7 +478,8 @@ def build(points):
                 if k not in p["ships"] or p["ships"][k][0] != s[0]:
                     gone[s[0]] += 1
                     war_gone[s[0]] += s[2]
-            for e, text in colony_changes(prev["colonies"], p["colonies"]).items():
+            for e, text in colony_changes(prev["colonies"], p["colonies"],
+                                          throne["submitted"] if throne and throne["first"] == i else ()).items():
                 notes[e][i] = text
         for e in ids:
             x = p["empires"].get(e)
@@ -549,7 +555,8 @@ def build(points):
                       alive=bool((last["empires"].get(e) or {}).get("alive"))) for e in ids],
         metrics=[dict(key=k, label=m[0], group=m[1], decimals=m[2], help=m[3]) for k, m in METRICS.items()
                  if any(v for row in series[k].values() for v in row)],
-        series=series, notes=notes, wars=wars_of(points), events=events_of(points), detail=detail)
+        series=series, notes=notes, wars=wars_of(points), imperium=throne,
+        events=events_of(points, throne), detail=detail)
 
 
 def wars_of(points):
@@ -566,7 +573,36 @@ def wars_of(points):
     return sorted(found.values(), key=lambda w: (w["start"], w["a"], w["b"]))
 
 
-def events_of(points):
+def imperium_of(points):
+    """The declared Imperium: {declarer, start, end, open, against, submitted, first}, or None.
+    `first` is the number of the first save that shows it."""
+    first = next((i for i, p in enumerate(points) if p["senate"]["imperium"]), None)
+    if first is None:
+        return None
+    p = points[first]
+    who = p["senate"]["imperium"]
+    alive = {e for e, x in p["empires"].items() if x["alive"]}
+    # files exported before version 0.8.0 don't list the opponents: then it is everyone who is left
+    against = p["senate"].get("against") or sorted(alive - {who})
+    submitted = []
+    if first:
+        before = points[first - 1]
+        for e, x in before["empires"].items():
+            if x["alive"] and e not in alive and e != who and e not in against:
+                heirs = Counter(p["colonies"].get(c) for c, o in before["colonies"].items() if o == e)
+                if heirs and heirs.most_common(1)[0][0] == who:
+                    submitted.append(e)
+    end, still = p["day"], True
+    for q in points[first:]:
+        still = q["senate"]["imperium"] == who and not q["senate"].get("resolved") and not q["victory"].get("winner")
+        end = q["day"]
+        if not still:
+            break
+    return dict(declarer=who, start=p["senate"].get("since") or p["day"], end=end, open=still,
+                against=against, submitted=sorted(submitted), first=first)
+
+
+def events_of(points, throne=None):
     """Moments worth a marker: {day, kind, empires, text}. When the save doesn't store the exact year,
     `day` is the year of the first save that shows it."""
     out = []
@@ -577,8 +613,15 @@ def events_of(points):
     formed = next((p["senate"]["formed"] for p in points if p["senate"]["formed"]), None)
     if formed:
         add(formed, "senate", [], "The Galactic Senate formed")
-    for a, b in zip(points, points[1:]):
+    if throne:
+        names = lambda ids: ", ".join(map(empire_name, ids))
+        add(throne["start"], "imperium", [], f"{empire_name(throne['declarer'])} declared the Imperium" + (
+            f"; submitted: {names(throne['submitted'])}" if throne["submitted"] else "") + (
+            f"; against it: {names(throne['against'])}" if throne["against"] else ""))
+    for i, (a, b) in enumerate(zip(points, points[1:]), 1):
         for e, x in a["empires"].items():
+            if throne and i == throne["first"] and e in throne["submitted"]:
+                continue                                     # not conquered: part of the event above
             if x["alive"] and not (b["empires"].get(e) or {}).get("alive"):
                 heirs = Counter(b["colonies"].get(c) for c, o in a["colonies"].items() if o == e)
                 heir = next((h for h, _ in heirs.most_common() if h not in (None, e)), None)
@@ -587,8 +630,6 @@ def events_of(points):
             owner = b["colonies"].get(x["capital"])
             if x["capital"] and a["colonies"].get(x["capital"]) == e and owner not in (None, e):
                 add(b["day"], "capital", [e, owner], f"{empire_name(owner)} took the capital of {empire_name(e)}")
-        if b["senate"]["imperium"] and not a["senate"]["imperium"]:
-            add(b["day"], "imperium", [], f"{empire_name(b['senate']['imperium'])} declared the Imperium")
     won = next((p["victory"] for p in points if p["victory"].get("winner")), None)
     if won:
         add(num(won.get("day")), "victory", [], f"{empire_name(won['winner'])} won: {nice(won.get('condition') or '')}")
@@ -599,8 +640,7 @@ def events_of(points):
 
 def to_json(points):
     """The points as one small file that extract() reads back."""
-    return json.dumps({"format": FORMAT, "version": FORMAT_VERSION, "points": points},
-                      ensure_ascii=False, separators=(",", ":"))
+    return stats_file.pack(points)
 
 
 def to_csv(built):
@@ -614,6 +654,8 @@ def to_csv(built):
                             ["" if v is None else v for v in values])
 
     def cell(v):
+        if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            v = "'" + v                                      # a spreadsheet would run it as a formula
         v = str(v)
         return '"' + v.replace('"', '""') + '"' if any(c in v for c in ',"\n') else v
     return "\r\n".join(",".join(map(cell, r)) for r in rows) + "\r\n"
@@ -624,10 +666,10 @@ def to_csv(built):
 _points = []
 
 
-def session_add(text, name):
+def session_add(text, name, linked=False):
     """Returns how many new saves the file held (0: already loaded)."""
     have = {(p["game"], p["day"], p["date"], p["name"]) for p in _points}
-    new = [p for p in extract(text, name) if (p["game"], p["day"], p["date"], p["name"]) not in have]
+    new = [p for p in extract(text, name, linked) if (p["game"], p["day"], p["date"], p["name"]) not in have]
     _points.extend(new)
     return len(new)
 

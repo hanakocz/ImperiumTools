@@ -92,11 +92,12 @@ graphs; the save archiver below collects them while you play.
 - Saves are sorted into games. If you reloaded an older save, the run you played last is used; you can
   choose other saves in the list.
 - Every point is a real save, the lines only connect them.
-- Export as CSV for spreadsheets, or as a small JSON file that loads here again.
-- Share a game by link: press **Export to share**, upload the file to a public place such as a
-  [gist](https://gist.github.com), and add its address to the page:
+- Export as CSV for spreadsheets, or as a small packed file that loads here again.
+- Share a game by link: press **Export to share**, upload the file to Dropbox or as a
+  [gist](https://gist.github.com), and add its public link to the page:
   `https://hanakocz.github.io/ImperiumTools/#stats?from=https://gist.github.com/<you>/<id>`. The **Open**
-  box does that for you. The site has to let other pages read its files; gists and GitHub do.
+  box does that for you. Other sites work if they let other pages read their files.
+  Shared files are only data: the page checks them strictly and never runs anything in them.
 
 Saves don't store everything, so some numbers are calculated: working and idle pops (from the buildings),
 IP income and capacity (from treaties and embassies, without war reparations), fleet power (the game's
@@ -169,6 +170,7 @@ imperium_tools/      Python package: the tools themselves (used by the CLI and t
   mod_update.py      mod updater: inspect(), run()
   rules_merge.py     ruleset merger: inspect(), run()
   stats.py           statistics: extract() one save, build() the series
+  stats_file.py      the "Export to share" file, and the strict check when one is opened
   gamedata.py        a few standard game numbers that saves don't contain
   web.py             JSON bridge the web page calls
 cli.py               command line front end

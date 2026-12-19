@@ -12,13 +12,26 @@ const LINK = "#stats?from=";      // the page address of statistics that are rea
 export function fileUrl(link) {
   let url;
   try { url = new URL(link); } catch { throw new Error("That is not a complete link. It should start with https://"); }
-  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("The link has to start with https://");
+  if (url.protocol !== "https:" && !(url.origin === globalThis.location?.origin)) throw new Error("The link has to start with https://");
   const path = url.pathname.replace(/\/+$/, "");
   const gist = url.hostname === "gist.github.com" && path.match(/^\/([^/]+)\/([0-9a-f]+)/);
   if (gist) return `https://gist.githubusercontent.com/${gist[1]}/${gist[2]}/raw`;
   const repo = url.hostname === "github.com" && path.match(/^\/([^/]+\/[^/]+)\/(?:blob|raw)\/(.+)/);
   if (repo) return `https://raw.githubusercontent.com/${repo[1]}/${repo[2]}`;
+  if (url.hostname === "www.dropbox.com" || url.hostname === "dropbox.com") url.hostname = "dl.dropboxusercontent.com";
   return url.href;
+}
+
+const MAX_DOWNLOAD = 50e6;        // bytes; a shared game has a few MB at most
+async function readText(answer) {
+  const reader = answer.body.getReader(), parts = [];
+  for (let size = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(parts).text();
+    size += value.length;
+    if (size > MAX_DOWNLOAD) { reader.cancel(); throw new Error("The file is too big to be shared statistics."); }
+    parts.push(value);
+  }
 }
 
 export async function mount(root) {
@@ -47,7 +60,7 @@ export async function mount(root) {
   // ---------------------------------------------------------------- statistics from a link
   let opened = null;
   const shared = h("div.row-flex");
-  const linkBox = h("input.grow", { type: "url", placeholder: "https://gist.github.com/…", "aria-label": "Link to an exported file" });
+  const linkBox = h("input.grow", { type: "url", placeholder: "https://…", "aria-label": "Link to an exported file" });
   const linkForm = h("form.row-flex.stats-link", { onsubmit: e => {
     e.preventDefault();
     const link = linkBox.value.trim();
@@ -67,14 +80,14 @@ export async function mount(root) {
     try {
       const url = fileUrl(link);
       const answer = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" }).catch(() => {
-        throw new Error("The file could not be downloaded. Either the link is wrong, or that site doesn't let other pages read its files. A gist (gist.github.com) works.");
+        throw new Error("The file could not be downloaded. Either the link is wrong, or that site doesn't let other pages read its files. Gists (gist.github.com) and Dropbox links work.");
       });
       if (!answer.ok) throw new Error(`The file could not be downloaded: the site answered ${answer.status}${answer.status === 404 ? " (not found)" : ""}.`);
-      text = await answer.text();
+      text = await readText(answer);
     } catch (e) { messages(msgs, [{ level: "error", text: e.message }]); return; }
     finally { busy = false; progress.textContent = ""; }
     const before = new Map(games.map(g => [g.id, g.saves.length]));
-    if (!await load([{ name: "linked file.json", text: async () => text }])) return;
+    if (!await load([{ name: "linked file.json", text: async () => text }], true)) return;
     const fresh = games.find(g => g.saves.length > (before.get(g.id) || 0));
     if (fresh && fresh !== game) await selectGame(fresh);
     const copy = h("button.small", { type: "button", onclick: async () => {
@@ -105,7 +118,7 @@ export async function mount(root) {
     return out;
   }
 
-  async function load(list) {
+  async function load(list, linked = false) {
     if (busy) return;
     list = list.filter(f => /\.json$/i.test(f.name) && f.name !== "archive-info.json");
     if (!list.length) { messages(msgs, [{ level: "warn", text: "No .json files in there." }]); return; }
@@ -114,7 +127,7 @@ export async function mount(root) {
     for (const [i, f] of list.entries()) {
       progress.textContent = `Reading ${i + 1} of ${list.length}…`;
       try {
-        const n = await py.call("stats", "session_add", { text: await f.text(), name: f.name });
+        const n = await py.call("stats", "session_add", { text: await f.text(), name: f.name, linked });
         n ? added += n : again++;
       } catch (e) { failed.push(`${f.name}: ${e.message}`); }
     }
@@ -296,16 +309,25 @@ export async function mount(root) {
       drawChips();
       charts.forEach(f => f());
       strip.set({ styles: data.styles, names: data.names,
-        wars: data.wars.filter(w => ui.shown.has(w.a) || ui.shown.has(w.b)).map(w => ({ ...w, tip: () => warTip(w) })),
+        wars: [...(data.imperium ? [imperiumBar(data.imperium)] : []),
+          ...data.wars.filter(w => ui.shown.has(w.a) || ui.shown.has(w.b)).map(w => ({ ...w, tip: () => warTip(w) }))],
         events: data.events.filter(e => !e.empires.length || e.empires.some(x => ui.shown.has(x))) });
     }
     chartPanel(0);
     if (ui.metrics[1]) chartPanel(1);
-    stripBox.append(strip.el, h("p.hint", "Wars of the shown empires: top stripe is who declared it, bottom stripe is the target. " +
+    stripBox.append(strip.el, h("p.hint", "Wars of the shown empires: top stripe is who declared it, bottom stripe is the target. A declared Imperium (♛) comes first: the throne on top, everyone against it below. " +
       "Events: ◆ Senate formed, ⚑ capital taken, ✕ empire gone, ♛ Imperium declared, ★ victory, ● several."));
     box.append(chips, panels, stripBox);
     update();
     return box;
+  }
+  function imperiumBar(m) {
+    const n = data.names, list = ids => ids.map(x => n[x]).join(", ");
+    return { a: m.declarer, b: m.against.length ? m.against : m.declarer, start: m.start, end: m.end,
+      label: `♛ Imperium of ${n[m.declarer]} → ${list(m.against) || "nobody"}`,
+      tip: () => [h("div.tip-head", h("b", `♛ Imperium of ${n[m.declarer]}`)),
+        h("div", `Declared in ${m.start}`, m.open ? ", still standing" : `, decided by ${m.end}`),
+        m.submitted.length ? h("div", `Submitted: ${list(m.submitted)}`) : "", h("div", `Against it: ${list(m.against) || "nobody"}`)] };
   }
   function warTip(w) {
     const n = data.names;
@@ -393,8 +415,8 @@ export async function mount(root) {
   }
 
   loader.append(h("div.msg.warn", { html: "<b>Spoilers:</b> this shows what every empire does, including the ones you haven't met or spied on." }), drop, linkForm,
-    h("p.hint", { html: "To share a game: press <b>Export to share</b>, upload the file to a public place such as " +
-      `<a href="https://gist.github.com" target="_blank" rel="noreferrer">gist.github.com</a> and open its link here. You get a link to the graphs.` }),
+    h("p.hint", { html: "To share a game: press <b>Export to share</b>, upload the file to Dropbox or as a " +
+      `<a href="https://gist.github.com" target="_blank" rel="noreferrer">gist</a> and open its public link here. You get a link to the graphs.` }),
     shared, msgs, gameBox);
   root.append(loader, body);
   openLink();

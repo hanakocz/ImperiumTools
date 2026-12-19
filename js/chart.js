@@ -350,7 +350,8 @@ export class Chart {
 // ---------------------------------------------------------------- wars and events under a chart
 const MARKS = { senate: "◆", capital: "⚑", eliminated: "✕", imperium: "♛", victory: "★" };
 
-/** Lines up with Charts that have end labels. set({wars: [{a, b, start, end, open, tip}], events: [{day, kind, text}], styles, names}) */
+/** Lines up with Charts that have end labels. set({wars: [{a, b, start, end, open, tip, label}], events: [{day, kind, text}], styles, names}) */
+// `b` can be a list: several empires on the same side.
 export class WarStrip {
   constructor(axis) {
     this.axis = axis;
@@ -381,8 +382,8 @@ export class WarStrip {
       const y = first + r * rowH, width = x2 - x;
       const g = s("g", { class: "war" }, s("rect", { x, y, width, height: 17, rx: 2, class: "war-bg" }),
         s("rect", { x, y, width, height: 3, rx: 1, fill: styles[w.a].color }),
-        s("rect", { x, y: y + 14, width, height: 3, rx: 1, fill: styles[w.b].color }));
-      const text = `${names[w.a]} → ${names[w.b]}`;
+        ...[w.b].flat().map((id, k, all) => s("rect", { x: x + width * k / all.length, y: y + 14, width: width / all.length, height: 3, rx: 1, fill: styles[id].color })));
+      const text = w.label || `${names[w.a]} → ${names[w.b]}`;
       if (width > text.length * 6 + 8) g.append(s("text", { x: x + 5, y: y + 12 }, text));
       g.addEventListener("pointermove", ev => showTip(ev, w.tip()));
       g.addEventListener("pointerleave", hideTip);
